@@ -166,7 +166,10 @@ def test_buildings_file_is_valid_geojson(bg, graph, buildings):
 def test_make_buildings_relation_and_filters(bg):
     sq = [(0.0, 0.0), (0.001, 0.0), (0.001, 0.001), (0.0, 0.001), (0.0, 0.0)]
     hole = [(0.0004, 0.0004), (0.0006, 0.0004), (0.0006, 0.0006), (0.0004, 0.0006), (0.0004, 0.0004)]
-    geo = lambda cs: [{"lon": x, "lat": y} for x, y in cs]  # noqa: E731
+
+    def geo(cs):
+        return [{"lon": x, "lat": y} for x, y in cs]
+
     data = {"elements": [
         # clockwise closed way -> reoriented; levels "5"
         {"type": "way", "id": 2, "tags": {"building": "yes", "building:levels": "5"}, "geometry": geo(sq[::-1])},
