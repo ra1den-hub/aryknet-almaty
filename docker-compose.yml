@@ -1,4 +1,4 @@
-# docker compose up --build  ->  frontend http://localhost:5173, backend http://localhost:8000
+# docker compose up --build  ->  frontend http://127.0.0.1:5173, backend http://127.0.0.1:8000 (loopback only)
 # The frontend must stay on port 5173: backend CORS allows only localhost/127.0.0.1:5173.
 services:
   backend:
@@ -6,7 +6,7 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     # Optional .env (ANTHROPIC_API_KEY for stage 2); the value is never printed here.
     env_file:
       - path: .env
@@ -22,14 +22,24 @@ services:
       retries: 5
       start_period: 5s
     restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp
 
   frontend:
     build:
       context: .
       dockerfile: frontend/Dockerfile
     ports:
-      - "5173:80"
+      - "127.0.0.1:5173:8080"
     depends_on:
       backend:
         condition: service_healthy
     restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp
