@@ -25,6 +25,7 @@ import { HtmlMarker } from './HtmlMarker';
 import { readMapTokens } from './mapTokens';
 import { ParticleOverlay } from './particles';
 import { pickStreetLabels } from './streetLabels';
+import { declutterChips, zoneDiameter } from './zoneChips';
 import { buildStyle, CHEVRON_IMAGE, chevronImage, LAYER, SRC } from './style';
 import type { MessageKey } from '../i18n/i18n';
 
@@ -37,6 +38,8 @@ const PULSE_MAX = 8;
 const FLY = { zoom: 16.5, duration: 1400 } as const;
 const FIT_POINTS_MAX_ZOOM = 16.5;
 const POINT_MARGIN = 40;
+/** zone circle radius plus its volume chip above the anchor */
+const POINT_MARGIN_TOP = 72;
 
 /**
  * Top-down frame of `bounds` with `padding` measured from the screen edges. MapLibre 6 adds
@@ -109,6 +112,8 @@ interface MapViewProps {
   onBasemapChange: (state: BasemapState) => void;
   /** First complete frame drawn: the network is on screen and clickable. */
   onReady?: () => void;
+  /** Attribution folded to its (i) button: phones, narrow desktops, or an open segment card. */
+  compactAttribution: boolean;
 }
 
 /** OSM (+ elevation source) attribution from the graph's meta; the optional raster brings its own. */
@@ -117,7 +122,6 @@ function dataAttribution(graph: Dataset['graph']): string {
   return typeof fromMeta === 'string' && fromMeta.trim() ? fromMeta : '© OpenStreetMap contributors';
 }
 
-const zoneDiameter = (v: number) => Math.min(128, Math.max(28, 28 + 4.4 * Math.sqrt(v)));
 
 export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(props, ref) {
   const {
@@ -136,12 +140,14 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     onSelectZone,
     onBasemapChange,
     onReady,
+    compactAttribution,
   } = props;
   const { t, lang } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const particlesRef = useRef<ParticleOverlay | null>(null);
   const [map, setMap] = useState<MapLibreMap | null>(null);
   const [zoom, setZoom] = useState(14);
+  const [viewKey, setViewKey] = useState(0);
   const resultRef = useRef(result);
   resultRef.current = result;
   const paddingRef = useRef(padding);
@@ -150,8 +156,6 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
   homePaddingRef.current = homePadding;
   const tRef = useRef(t);
   tRef.current = t;
-  const mobileRef = useRef(mobile);
-  mobileRef.current = mobile;
   const handlers = useRef({ onSelectEdge, onSelectZone, onBasemapChange, onReady, interactive });
   handlers.current = { onSelectEdge, onSelectZone, onBasemapChange, onReady, interactive };
 
@@ -196,19 +200,15 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
       // Overlays (legend, sheet) are measured after the map was created: fit again with the
       // padding as it is now, without animation.
       instance.fitBounds(bbox as LngLatBoundsLike, { padding: homePaddingRef.current, absolutePadding: true, duration: 0 });
-      // Phones: the compact attribution starts expanded and covers the legend button. Collapse it
-      // the way MapLibre does after the first drag; the (i) button still expands it.
-      if (mobileRef.current) {
-        const attrib = container.querySelector<HTMLDetailsElement>('details.maplibregl-ctrl-attrib');
-        attrib?.removeAttribute('open');
-        attrib?.classList.remove('maplibregl-compact-show');
-      }
       stopBasemap = watchBasemap(instance, (s) => handlers.current.onBasemapChange(s));
       setZoom(instance.getZoom());
       setMap(instance);
       handlers.current.onReady?.();
     });
     instance.on('zoomend', () => setZoom(instance.getZoom()));
+    // Relative screen positions of markers change only with zoom and pitch (not with panning).
+    instance.on('pitchend', () => setViewKey((n) => n + 1));
+    instance.on('resize', () => setViewKey((n) => n + 1));
 
     let hovered: string | null = null;
     const setHover = (id: string | null) => {
@@ -248,6 +248,16 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     toggle?.setAttribute('aria-label', t('map.attribution.toggle'));
     toggle?.setAttribute('title', t('map.attribution.toggle'));
   }, [map, t]);
+
+  // Fold or unfold the attribution the way MapLibre itself does (it folds after the first drag);
+  // folded, the licence stays one tap away behind the (i) button.
+  useEffect(() => {
+    if (!map) return;
+    const attrib = map.getContainer().querySelector<HTMLDetailsElement>('details.maplibregl-ctrl-attrib');
+    if (!attrib) return;
+    attrib.open = !compactAttribution;
+    attrib.classList.toggle('maplibregl-compact-show', !compactAttribution);
+  }, [map, compactAttribution]);
 
   // --- reduced motion: particles vs chevrons ---------------------------------
   useEffect(() => {
@@ -345,7 +355,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
         const base = o.padding ?? paddingRef.current;
         // points are marker anchors: leave room for the markers drawn around them
         const padding = {
-          top: (base.top ?? 0) + POINT_MARGIN,
+          top: (base.top ?? 0) + POINT_MARGIN_TOP,
           bottom: (base.bottom ?? 0) + POINT_MARGIN,
           left: (base.left ?? 0) + POINT_MARGIN,
           right: (base.right ?? 0) + POINT_MARGIN,
@@ -364,6 +374,17 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
   );
 
   // --- derived marker data ----------------------------------------------------------
+  const chips = useMemo(() => {
+    if (!map) return new Map<string, { shown: boolean; extra: number }>();
+    return declutterChips(
+      result.zones.map((z) => {
+        const p = map.project([z.lon, z.lat]);
+        return { id: z.node_id, x: p.x, y: p.y, d: zoneDiameter(z.volume_m3, zoom), volume: z.volume_m3, text: withUnit(fmtNum(z.volume_m3), t('unit.m3')) };
+      }),
+    );
+    // viewKey: re-project after pitch or resize; panning does not change relative positions.
+  }, [map, result.zones, zoom, viewKey, t]);
+
   const clogMarkers = useMemo(
     () =>
       graph.aryks
@@ -435,7 +456,8 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
             </HtmlMarker>
           ))}
           {result.zones.map((z, i) => {
-            const d = zoneDiameter(z.volume_m3);
+            const d = zoneDiameter(z.volume_m3, zoom);
+            const chip = chips.get(z.node_id) ?? { shown: true, extra: 0 };
             return (
               <HtmlMarker key={`zone-${z.node_id}`} map={map} lngLat={[z.lon, z.lat]}>
                 <button
@@ -447,10 +469,13 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
                   onClick={() => interactive && onSelectZone(z.node_id)}
                 >
                   <span className="marker-zone__circle" aria-hidden="true" />
-                  <span className="marker-zone__chip num" aria-hidden="true">
-                    <Droplets size={12} strokeWidth={2} />
-                    {withUnit(fmtNum(z.volume_m3), t('unit.m3'))}
-                  </span>
+                  {chip.shown && (
+                    <span className="marker-zone__chip num" aria-hidden="true">
+                      <Droplets size={12} strokeWidth={2} />
+                      {withUnit(fmtNum(z.volume_m3), t('unit.m3'))}
+                      {chip.extra > 0 && <span className="marker-zone__more">+{chip.extra}</span>}
+                    </span>
+                  )}
                 </button>
               </HtmlMarker>
             );

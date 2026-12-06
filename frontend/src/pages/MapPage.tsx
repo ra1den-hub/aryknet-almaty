@@ -13,6 +13,7 @@ import { fmtNum } from '../lib/format';
 import { MapView, type MapHandle } from '../map/MapView';
 import type { BasemapState } from '../map/basemap';
 import { initialSimState, simReducer, toSimInput } from '../state/simState';
+import { clogStory, storyPoints } from '../state/clogStory';
 import { useJuryScenario } from '../state/useJuryScenario';
 import { BottomSheet, snapHeight, type SheetSnap } from '../components/BottomSheet';
 import { JuryButton } from '../components/JuryButton';
@@ -103,6 +104,8 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
   const mobile = useIsMobile();
   const tablet = useMediaQuery('(min-width: 768px) and (max-width: 1023.98px)');
   const shortScreen = useMediaQuery('(max-height: 719.98px)');
+  /** Below this the full attribution line runs into the rain panel: fold it to the (i) button. */
+  const narrowDesktop = useMediaQuery('(max-width: 1279.98px)');
   const reducedMotion = useReducedMotion();
   const mapRef = useRef<MapHandle>(null);
 
@@ -298,9 +301,9 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       hasClogs={Object.values(sim.clog).some((k) => k > 0)}
       onApply={(scenario) => {
         dispatch({ type: 'applyScenario', scenario });
-        const edge = scenario.focus?.edge_id ?? Object.keys(scenario.clog)[0];
-        const at = edge ? mapRef.current?.edgeMidpoint(edge) : null;
-        if (at) mapRef.current?.flyTo(at, { zoom: 15.5 });
+        // Frame the whole story: the clog, the surface path and the zone it floods.
+        const story = clogStory(dataset, scenario);
+        if (story) mapRef.current?.fitPoints(storyPoints(story));
       }}
       onReset={() => dispatch({ type: 'resetAllClogs' })}
       disabled={locked}
@@ -351,6 +354,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       onSelectZone={onZoneMarker}
       onBasemapChange={setBasemap}
       onReady={onMapReady}
+      compactAttribution={mobile || cardOpen || narrowDesktop}
     />
   );
 

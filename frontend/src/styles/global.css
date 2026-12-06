@@ -1755,6 +1755,10 @@
   .marker-zone:focus-visible {
     border-radius: 50%;
   }
+  .marker-zone__more {
+    padding-inline-start: 2px;
+    color: var(--flood-text);
+  }
   .marker-zone__chip {
     position: absolute;
     inset-block-end: calc(50% + var(--d) / 2 + 4px);

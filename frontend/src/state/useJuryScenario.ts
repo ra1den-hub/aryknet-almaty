@@ -10,12 +10,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject } from 'react';
 import type { PaddingOptions } from 'maplibre-gl';
 import type { Dataset, Scenario } from '../data/types';
-import { run } from '../engine/graphEngine';
 import type { LonLat } from '../engine/types';
 import { useI18n } from '../i18n/i18n';
 import { fmtNum } from '../lib/format';
 import { arykStreet, nodeLabel } from '../lib/labels';
 import type { MapHandle } from '../map/MapView';
+import { clogStory } from './clogStory';
 import type { SimAction, SimSnapshot } from './simState';
 
 const STEP_MS = [4000, 4000, 3000, 4000, 7000, 6000, 6000, 7000] as const;
@@ -72,39 +72,19 @@ function pickScenario(dataset: Dataset): Scenario | undefined {
 }
 
 function buildPlan(dataset: Dataset, lang: 'ru' | 'kk'): Plan | null {
-  const { graph, params } = dataset;
   const scenario = pickScenario(dataset);
-  const clog = scenario ? { ...scenario.clog } : {};
-  const focusEdge = scenario?.focus?.edge_id;
-  const edgeId = focusEdge && focusEdge in clog ? focusEdge : Object.keys(clog).sort()[0];
-  const aryk = edgeId ? graph.arykById.get(edgeId) : undefined;
-  if (!edgeId || !aryk) return null;
-  const clean = run(graph, params, { rain_mm_h: JURY_RAIN, duration_min: JURY_DURATION, clog: {} });
-  const clogged = run(graph, params, { rain_mm_h: JURY_RAIN, duration_min: JURY_DURATION, clog });
-  const cleanZones = new Set(clean.zones.map((z) => z.node_id));
-  const focusZone = scenario?.focus?.zone_node_id;
-  const z =
-    clogged.zones.find((x) => x.node_id === focusZone) ?? clogged.zones.find((x) => !cleanZones.has(x.node_id)) ?? clogged.zones[0];
-
-  // Follow surface water from the clogged aryk's start node downhill.
-  const next = new Map(clogged.surface_links.map((l) => [l.from, l.to]));
-  const path: LonLat[] = [];
-  let cursor: string | undefined = aryk.from;
-  const seen = new Set<string>();
-  while (cursor && !seen.has(cursor)) {
-    seen.add(cursor);
-    const node = graph.nodeById.get(cursor);
-    if (node) path.push([node.lon, node.lat]);
-    if (z && cursor === z.node_id) break;
-    cursor = next.get(cursor);
-  }
+  if (!scenario) return null;
+  const story = clogStory(dataset, scenario, JURY_RAIN, JURY_DURATION);
+  if (!story) return null;
+  const { graph } = dataset;
+  const z = story.zone;
   return {
-    clog,
-    edgeId,
-    edgeCoords: aryk.coords,
-    street: arykStreet(graph, aryk.id, lang),
+    clog: { ...scenario.clog },
+    edgeId: story.aryk.id,
+    edgeCoords: story.aryk.coords,
+    street: arykStreet(graph, story.aryk.id, lang),
     zone: z ? { nodeId: z.node_id, label: nodeLabel(graph, z.node_id, lang), kind: z.kind, volume: z.volume_m3, at: [z.lon, z.lat] } : null,
-    path,
+    path: story.path,
   };
 }
 
@@ -220,7 +200,7 @@ export function useJuryScenario(dataset: Dataset, dispatch: Dispatch<SimAction>,
           u.setShowRecs(true);
           if (plan.zone) u.setHighlight(plan.zone.nodeId);
           // The "clean" marker sits on the clogged aryk: frame it together with the zone.
-          map?.fitPoints(plan.zone ? [...plan.edgeCoords, plan.zone.at] : plan.edgeCoords, { duration: FRAME_MS, padding });
+          map?.fitPoints([...plan.edgeCoords, ...plan.path, ...(plan.zone ? [plan.zone.at] : [])], { duration: FRAME_MS, padding });
           return t('jury.s7');
         case 7:
           dispatch({ type: 'select', selection: null });
