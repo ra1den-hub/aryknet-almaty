@@ -2,7 +2,8 @@
 # requires-python = ">=3.12"
 # dependencies = ["httpx>=0.27"]
 # ///
-"""Build the ArykNet graph: OSM (Overpass) + SRTM elevations -> data/aryk_graph.geojson, data/streets.geojson.
+"""Build the ArykNet graph: OSM (Overpass) + SRTM elevations -> data/aryk_graph.geojson, data/streets.geojson,
+and building footprints for the offline basemap -> data/buildings.geojson.
 
 Usage:
     uv run scripts/build_graph.py --area pilot            # network, raw answers cached in scripts/.cache/
@@ -360,6 +361,14 @@ class Builder:
         bb = f"{s - pad:.4f},{w - pad:.4f},{n + pad:.4f},{e + pad:.4f}"
         return (f'[out:json][timeout:120];(way["highway"]({bb});'
                 f'way["waterway"~"^(ditch|drain|canal|river|stream)$"]({bb}););out body geom;')
+
+    def buildings_query(self) -> str:
+        """Building footprints, a separate query: the graph query and its cache stay untouched."""
+        w, s, e, n = self.area["bbox"]
+        pad = 0.0025  # covers the display box (frame + margin + ~150 m) with room to spare
+        bb = f"{s - pad:.4f},{w - pad:.4f},{n + pad:.4f},{e + pad:.4f}"
+        return (f'[out:json][timeout:120];(way["building"]({bb});'
+                f'relation["building"]["type"="multipolygon"]({bb}););out body geom;')
 
     def load_osm(self) -> None:
         data = fetch_overpass(self.query(), self.offline)
@@ -876,10 +885,7 @@ class Builder:
                 "tunnel": sum(1 for h in hits if h[3]) > len(hits) / 2}
 
     def make_display(self, ext_ll) -> dict[str, Any]:
-        w = min(p[0] for p in ext_ll) - 0.002
-        e = max(p[0] for p in ext_ll) + 0.002
-        s = min(p[1] for p in ext_ll) - 0.0015
-        n = max(p[1] for p in ext_ll) + 0.0015
+        w, s, e, n = display_box(ext_ll)
 
         def inside(c):
             return w <= c[0] <= e and s <= c[1] <= n
@@ -918,6 +924,142 @@ class Builder:
                 "meta": {"area": self.area_id, "osm_base": self.osm_base,
                          "attribution": "© OpenStreetMap contributors (ODbL)"},
                 "features": feats}
+
+
+def display_box(ext_ll) -> tuple[float, float, float, float]:
+    """(w, s, e, n) of the basemap: extended frame + ~160 m around it."""
+    return (min(p[0] for p in ext_ll) - 0.002, min(p[1] for p in ext_ll) - 0.0015,
+            max(p[0] for p in ext_ll) + 0.002, max(p[1] for p in ext_ll) + 0.0015)
+
+
+# ---------------------------------------------------------------- building footprints
+
+
+Ring = list[tuple[float, float]]  # lon, lat; closed (first == last)
+
+
+def signed_area_ll(ring: Ring) -> float:
+    """Shoelace in degrees: > 0 for counter-clockwise. Sign is all we need."""
+    return sum(ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1] for i in range(len(ring) - 1)) / 2
+
+
+def clean_ring(coords: list[tuple[float, float]], ccw: bool) -> Ring | None:
+    """Round to 6 decimals (~0.1 m), drop repeated vertices, close, orient (RFC 7946 §3.1.6)."""
+    pts: Ring = []
+    for lon, lat in coords:
+        p = (round(lon, 6), round(lat, 6))
+        if not pts or pts[-1] != p:
+            pts.append(p)
+    if len(pts) > 1 and pts[0] == pts[-1]:
+        pts.pop()
+    if len(pts) < 3:
+        return None
+    pts.append(pts[0])
+    a = signed_area_ll(pts)
+    if a == 0:
+        return None
+    if (a > 0) != ccw:
+        pts.reverse()
+    return pts
+
+
+def join_rings(parts: list[list[tuple[float, float]]]) -> list[list[tuple[float, float]]] | None:
+    """Join open member ways into closed rings by shared endpoints; None if some ring stays open."""
+    todo = [list(p) for p in parts if len(p) >= 2]
+    rings = []
+    while todo:
+        cur = todo.pop(0)
+        while cur[0] != cur[-1]:
+            for k, p in enumerate(todo):
+                if p[0] == cur[-1]:
+                    cur.extend(p[1:])
+                elif p[-1] == cur[-1]:
+                    cur.extend(reversed(p[:-1]))
+                elif p[-1] == cur[0]:
+                    cur[:0] = p[:-1]
+                elif p[0] == cur[0]:
+                    cur[:0] = list(reversed(p[1:]))
+                else:
+                    continue
+                todo.pop(k)
+                break
+            else:
+                return None
+        rings.append(cur)
+    return rings
+
+
+def parse_levels(tags: dict[str, str]) -> int | float | None:
+    raw = tags.get("building:levels", "").strip().replace(",", ".")
+    try:
+        v = float(raw)
+    except ValueError:
+        return None
+    if not (0 < v <= 100):
+        return None
+    return int(v) if v.is_integer() else v
+
+
+def make_buildings(data: dict[str, Any], box: tuple[float, float, float, float], area_id: str) -> dict[str, Any]:
+    """Building footprints touching the display box: whole polygons, no clipping.
+
+    Closed ways tagged building=* -> Polygon; multipolygon relations -> Polygon/MultiPolygon with holes.
+    Properties: kind "building", levels from building:levels when it is a plain number.
+    """
+    w, s, e, n = box
+
+    def touches(rings: list[Ring]) -> bool:
+        return any(w <= lon <= e and s <= lat <= n for r in rings for lon, lat in r)
+
+    items: list[tuple[tuple[int, int], dict[str, Any]]] = []
+    for el in data.get("elements", []):
+        tags = el.get("tags", {})
+        if tags.get("building", "no") == "no":
+            continue
+        polys: list[list[Ring]] = []
+        if el.get("type") == "way" and "geometry" in el:
+            coords = [(p["lon"], p["lat"]) for p in el["geometry"]]
+            if len(coords) < 4 or coords[0] != coords[-1]:
+                continue  # not a closed outline
+            outer = clean_ring(coords, ccw=True)
+            if outer:
+                polys.append([outer])
+        elif el.get("type") == "relation":
+            parts: dict[str, list[list[tuple[float, float]]]] = {"outer": [], "inner": []}
+            for m in el.get("members", []):
+                if m.get("type") == "way" and m.get("role") in parts and m.get("geometry"):
+                    parts[m["role"]].append([(p["lon"], p["lat"]) for p in m["geometry"]])
+            outers, inners = join_rings(parts["outer"]), join_rings(parts["inner"])
+            if not outers or inners is None:
+                log(f"buildings: relation {el['id']} skipped (open rings)")
+                continue
+            outer_rings = [r for r in (clean_ring(c, ccw=True) for c in outers) if r]
+            polys = [[r] for r in outer_rings]
+            for c in inners:
+                hole = clean_ring(c, ccw=False)
+                if hole is None:
+                    continue
+                for poly in polys:
+                    if point_in_polygon(hole[0], poly[0]):
+                        poly.append(hole)
+                        break
+        if not polys or not touches([p[0] for p in polys]):
+            continue
+        if len(polys) == 1:
+            geom = {"type": "Polygon", "coordinates": [[list(c) for c in r] for r in polys[0]]}
+        else:
+            geom = {"type": "MultiPolygon", "coordinates": [[[list(c) for c in r] for r in p] for p in polys]}
+        props: dict[str, Any] = {"kind": "building"}
+        levels = parse_levels(tags)
+        if levels is not None:
+            props["levels"] = levels
+        key = (0 if el["type"] == "way" else 1, el["id"])
+        items.append((key, {"type": "Feature", "geometry": geom, "properties": props}))
+    items.sort(key=lambda t: t[0])
+    return {"type": "FeatureCollection",
+            "meta": {"area": area_id, "osm_base": data.get("osm3s", {}).get("timestamp_osm_base", ""),
+                     "attribution": "© OpenStreetMap contributors (ODbL)"},
+            "features": [f for _, f in items]}
 
 
 def unique_id(base: str, used: set[str]) -> str:
@@ -1039,6 +1181,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, default=None, help="output graph path (default data/aryk_graph.geojson)")
     ap.add_argument("--params", type=Path, default=DATA / "model_params.json", help="model parameters (calibration runs)")
     ap.add_argument("--streets-out", type=Path, default=None, help="default data/streets.geojson")
+    ap.add_argument("--buildings-out", type=Path, default=None, help="default data/buildings.geojson")
     args = ap.parse_args(argv)
 
     areas = json.loads((DATA / "areas.json").read_text(encoding="utf-8"))
@@ -1051,15 +1194,20 @@ def main(argv: list[str] | None = None) -> int:
     b.make_elevations()
     graph, display = b.assemble()
     summary = self_check(graph)
+    ext_ll = [b.proj.lonlat(*p) for p in b.frame_ext]
+    buildings = make_buildings(fetch_overpass(b.buildings_query(), b.offline), display_box(ext_ll), b.area_id)
+    summary["buildings"] = len(buildings["features"])
     for nid, sts in sorted(b.outlet_streets.items()):
         log(f"outlet {nid}: continues along {sts or '-'}")
 
     out = args.out or DATA / "aryk_graph.geojson"
     sout = args.streets_out or DATA / "streets.geojson"
+    bout = args.buildings_out or DATA / "buildings.geojson"
     out.write_text(dump_fc(graph), encoding="utf-8")
     sout.write_text(dump_fc(display), encoding="utf-8")
+    bout.write_text(dump_fc(buildings), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=1))
-    print(f"wrote {out} and {sout}", file=sys.stderr)
+    print(f"wrote {out}, {sout} and {bout}", file=sys.stderr)
     return 0
 
 

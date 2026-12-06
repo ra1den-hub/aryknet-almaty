@@ -9,11 +9,12 @@
 | Улицы, перекрёстки, названия (`name` — казахский, `name:ru` — русский) | OpenStreetMap через Overpass API, основное зеркало `https://maps.mail.ru/osm/tools/overpass/api/interpreter`, запасные: `overpass-api.de`, `overpass.kumi.systems`, `overpass.private.coffee` | узлы графа, сегменты улиц, геометрия; `streets.geojson` для офлайн-подложки | © OpenStreetMap contributors, ODbL — https://www.openstreetmap.org/copyright. Атрибуция обязательна (есть в `meta.attribution` и должна быть в UI) |
 | Арыки, канавы (`waterway=ditch/drain/canal`) | тот же запрос Overpass | рёбра с `source: "osm"` (5 из 77 на `pilot`) | ODbL |
 | Река Малая Алматинка (`waterway=river`, в OSM «Кіші Алматы / Малая Алмаатинка») | тот же запрос Overpass | только `streets.geojson`, `kind: "river"`; в граф арыков не входит | ODbL |
+| Контуры зданий (`way["building"]`, `relation["building"]["type"="multipolygon"]`; `building=no` отбрасывается) | OpenStreetMap через Overpass API, те же зеркала, **отдельный** запрос (рамка `bbox` области + 0.0025°), чтобы запрос графа и его кэш не менялись | `data/buildings.geojson` — офлайн-подложка карты вместо растровых тайлов: Polygon / MultiPolygon с дырами, свойства `kind: "building"` и `levels` (из `building:levels`, только если это число 0 < x ≤ 100). Берутся целые здания, у которых хотя бы одна вершина в рамке подложки (как у `streets.geojson`: рамка графа + ~160 м); координаты округлены до 6 знаков (~0.1 м), кольца по RFC 7946 (внешнее против часовой, дыры по часовой). На `pilot`: 462 здания, 352 с этажностью, ~198 КБ | ODbL, © OpenStreetMap contributors — атрибуция в `meta.attribution` файла и в UI. Это производная база данных (Produced Work на карте), при распространении самого файла — та же ODbL |
 | Высоты узлов | OpenTopoData, набор `srtm30m`: https://api.opentopodata.org/v1/srtm30m | `elev_m` узлов после сглаживания (см. ниже) | SRTM 1″ (~30 м). Лимиты публичного API по https://www.opentopodata.org/ : «Max 100 locations per request», «Max 1 call per second», «Max 1000 calls per day» — скрипт шлёт ≤100 точек и делает паузу 1.1 с. Описание набора: https://www.opentopodata.org/datasets/srtm/ |
 
 Правила вежливого использования Overpass (https://dev.overpass-api.de/overpass-doc/en/preface/commons.html): порядка 10 000 запросов и 1 ГБ в день, при отказе — повтор с паузой. Скрипт делает **один** запрос на область, кэширует ответ в `scripts/.cache/` и повторяет с экспоненциальной паузой (5, 10, 20 с) по списку зеркал. User-Agent — нейтральный `ArykNet-build/0.1`, без личных данных.
 
-Срез OSM, по которому собран закоммиченный граф: `meta.osm_base` в `data/aryk_graph.geojson` (`2026-12-06T18:54:35Z`).
+Срез OSM, по которому собран закоммиченный граф: `meta.osm_base` в `data/aryk_graph.geojson` (`2026-12-06T18:54:35Z`). Здания — отдельный запрос, их срез в `meta.osm_base` файла `data/buildings.geojson` (`2026-12-06T19:32:06Z`). Это метка версии данных OSM из кэша, а не время сборки: пересборка из того же кэша даёт тот же файл.
 
 ### Как воспроизвести
 
@@ -24,7 +25,7 @@ uv run python ../scripts/build_graph.py --area pilot --offline  # только �
 ```
 
 Альтернатива без окружения backend: `uv run scripts/build_graph.py --area pilot` (PEP 723, зависимость `httpx`).
-Кэш `scripts/.cache/` не коммитится (в `.gitignore`); готовые `aryk_graph.geojson` и `streets.geojson` лежат в git, поэтому сайт и тесты работают без Overpass.
+Скрипт пишет три файла: `aryk_graph.geojson`, `streets.geojson`, `buildings.geojson` (пути меняются флагами `--out`, `--streets-out`, `--buildings-out`). Кэш `scripts/.cache/` не коммитится (в `.gitignore`); готовые `aryk_graph.geojson`, `streets.geojson` и `buildings.geojson` лежат в git, поэтому сайт и тесты работают без Overpass.
 
 Если OpenTopoData недоступен и кэша нет, скрипт строит синтетическую плоскость с уклоном `fallback_slope` юг→север и пишет `meta.elevation_source = "synthetic"`. Закоммиченный граф собран на реальных данных: `elevation_source = "srtm30m"`.
 
@@ -61,4 +62,5 @@ uv run python ../scripts/build_graph.py --area pilot --offline  # только �
 
 - SRTM имеет шаг ~30 м и целые метры, в плотной застройке возможны ошибки в несколько метров; поэтому высоты смешиваются с МНК-плоскостью (`residual_weight` 0.5), а мелкие ямы заполняются. Высоты не сверялись с геодезией.
 - Полнота OSM по арыкам в районе низкая: большинство уличных арыков в OSM не нанесены.
+- Полнота и точность контуров зданий OSM в районе не сверялись со спутником; у 110 из 462 зданий нет `building:levels`. Здания — только подложка, в расчёт стока не входят.
 - Лицензионный статус SRTM в первоисточнике (USGS) не перепроверялся; в архитектуре он записан как общественное достояние — это стоит подтвердить перед публикацией.
