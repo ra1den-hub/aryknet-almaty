@@ -80,7 +80,15 @@ const PANEL = { desktop: 380, tablet: 320 } as const;
 const CARD = { desktop: 340, tablet: 300 } as const;
 const GAP = 12;
 const TOPBAR_OFFSET = 68;
+/** The caption clears the chat FAB (48 px + gaps) on the right. */
+const CAPTION_BOTTOM_MIN = 84;
+/** Caption height before it is measured (two lines). */
+const CAPTION_RESERVE = 88;
+/** Largest zone circle radius (64 px) plus the volume chip above it, minus the top bar gap. */
+const ZONE_MARKER_ROOM = 64;
 const DEBOUNCE_MS = 120;
+/** If the map cannot draw (no WebGL), show the panels anyway after this long. */
+const BOOT_MAX_MS = 4000;
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -100,6 +108,13 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
 
   const [sim, dispatch] = useReducer(simReducer, params, initialSimState);
   const [basemap, setBasemap] = useState<BasemapState>('pending');
+  // Panels appear together with the drawn network, not over an empty map (fallback: BOOT_MAX_MS).
+  const [mapReady, setMapReady] = useState(false);
+  const onMapReady = useCallback(() => setMapReady(true), []);
+  useEffect(() => {
+    const id = window.setTimeout(() => setMapReady(true), BOOT_MAX_MS);
+    return () => window.clearTimeout(id);
+  }, []);
   const [tab, setTab] = useState<ResultTab>('zones');
   const [recsVisible, setRecsVisible] = useState(true);
   const [highlight, setHighlight] = useState<string | null>(null);
@@ -108,6 +123,11 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
   const [legendOpen, setLegendOpen] = useState(false);
   const [legendAnchor, setLegendAnchor] = useState<HTMLDivElement | null>(null);
   const legendHeight = useElementHeight(legendAnchor);
+  const [captionAnchor, setCaptionAnchor] = useState<HTMLDivElement | null>(null);
+  const captionHeight = useElementHeight(captionAnchor);
+  const simRef = useRef(sim);
+  simRef.current = sim;
+  const juryPaddingRef = useRef<PaddingOptions>({ top: 0, bottom: 0, left: 0, right: 0 });
 
   const jury = useJuryScenario(dataset, dispatch, mapRef, {
     setTab: (next) => {
@@ -117,6 +137,11 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
     setShowRecs: setRecsVisible,
     setHighlight,
     onStart: () => setSnap('peek'),
+    cameraPadding: () => juryPaddingRef.current,
+    snapshot: () => {
+      const { rain, duration, clog, scenarioId } = simRef.current;
+      return { rain, duration, clog, scenarioId };
+    },
   });
 
   const input = useMemo(() => toSimInput(sim), [sim.rain, sim.duration, sim.clog]);
@@ -138,14 +163,27 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
 
   const cardOpen = !mobile && Boolean(selectedAryk);
   const viewportH = typeof window === 'undefined' ? 800 : window.innerHeight;
-  const padding = useMemo<PaddingOptions>(() => {
-    if (mobile) return { top: 64, left: GAP, right: GAP, bottom: snapHeight(snap === 'full' ? 'half' : snap, viewportH) + GAP };
+  /** Start frame: panels and the (collapsed or open) legend, no card, no caption. */
+  const homePadding = useMemo<PaddingOptions>(() => {
+    if (mobile) return { top: 64, left: GAP, right: GAP, bottom: snapHeight('peek', viewportH) + GAP };
     const panel = tablet ? PANEL.tablet : PANEL.desktop;
-    const card = tablet ? CARD.tablet : CARD.desktop;
     // The floating legend sits over the map's bottom edge: keep the network above it.
     const bottom = legendHeight > 0 ? legendHeight + 2 * GAP : GAP;
-    return { top: TOPBAR_OFFSET, bottom, left: panel + 2 * GAP, right: cardOpen ? card + 2 * GAP : GAP };
-  }, [mobile, tablet, cardOpen, snap, viewportH, legendHeight]);
+    return { top: TOPBAR_OFFSET, bottom, left: panel + 2 * GAP, right: GAP };
+  }, [mobile, tablet, legendHeight, viewportH]);
+  const padding = useMemo<PaddingOptions>(() => {
+    if (mobile) return { ...homePadding, bottom: snapHeight(snap === 'full' ? 'half' : snap, viewportH) + GAP };
+    const card = tablet ? CARD.tablet : CARD.desktop;
+    return { ...homePadding, right: cardOpen ? card + 2 * GAP : GAP };
+  }, [mobile, tablet, cardOpen, snap, viewportH, homePadding]);
+  // Jury steps frame the scene above the caption (its bottom edge is the CSS --caption-bottom).
+  const captionBottom = mobile ? snapHeight('peek', viewportH) + GAP : Math.max(CAPTION_BOTTOM_MIN, legendHeight + 2 * GAP);
+  juryPaddingRef.current = {
+    ...padding,
+    // zones of the jury story sit on the north edge: room for the circle and its volume chip
+    top: (padding.top ?? 0) + ZONE_MARKER_ROOM,
+    bottom: captionBottom + (captionHeight || CAPTION_RESERVE) + GAP,
+  };
 
   // --- selection handlers -----------------------------------------------------------
   const selectEdge = useCallback(
@@ -303,6 +341,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       selection={sim.selection}
       culprits={culprits}
       padding={padding}
+      homePadding={homePadding}
       mobile={mobile}
       reducedMotion={reducedMotion}
       showRecMarkers={recsVisible}
@@ -311,6 +350,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       onSelectEdge={selectEdge}
       onSelectZone={onZoneMarker}
       onBasemapChange={setBasemap}
+      onReady={onMapReady}
     />
   );
 
@@ -326,10 +366,9 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       { id: 'segment', label: t('sheet.tab.segment') },
     ];
     return (
-      <div className={`map-page is-mobile ${locked ? 'is-locked' : ''}`}>
+      <div className={`map-page is-mobile ${locked ? 'is-locked' : ''} ${mapReady ? '' : 'is-booting'}`} aria-busy={!mapReady}>
         <TopBar offline={basemap === 'offline'} mock={dataset.isMock} compact />
         <main className="map-main">
-        {map}
         <div className="legend-popover-anchor" style={{ bottom: snapHeight(snap === 'full' ? 'half' : snap, viewportH) + GAP }}>
           <button type="button" className="btn btn-secondary btn-sm" aria-expanded={legendOpen} onClick={() => setLegendOpen((v) => !v)} data-testid="legend-button">
             <Layers size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -344,7 +383,11 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
             </div>
           )}
         </div>
-        {caption && <div className="caption-anchor is-mobile" style={{ bottom: snapHeight('peek', viewportH) + GAP }}>{caption}</div>}
+        {caption && (
+          <div className="caption-anchor is-mobile" ref={setCaptionAnchor} style={{ bottom: captionBottom }}>
+            {caption}
+          </div>
+        )}
         <BottomSheet
           snap={snap}
           onSnap={setSnap}
@@ -398,16 +441,20 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
             {mobileTab === 'segment' && (segmentCard ?? <p className="sheet-empty">{t('card.empty')}</p>)}
           </div>
         </BottomSheet>
+        {map}
         </main>
       </div>
     );
   }
 
   return (
-    <div className={`map-page ${tablet ? 'is-tablet' : ''} ${locked ? 'is-locked' : ''}`}>
+    <div
+      className={`map-page ${tablet ? 'is-tablet' : ''} ${locked ? 'is-locked' : ''} ${cardOpen ? 'has-card' : ''} ${mapReady ? '' : 'is-booting'}`}
+      aria-busy={!mapReady}
+      style={{ ['--caption-bottom' as string]: `${captionBottom}px` }}
+    >
       <TopBar offline={basemap === 'offline'} mock={dataset.isMock} compact={tablet} />
       <main className="map-main">
-      {map}
       <aside className="panel" aria-label={t('panel.aria')}>
         {rainPanel}
         {scenarioChips}
@@ -417,12 +464,18 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       </aside>
       {segmentCard && <div className="card-anchor">{segmentCard}</div>}
       <div className="legend-anchor" ref={setLegendAnchor}>
-        <Legend defaultOpen={!tablet} />
+        <Legend defaultOpen={false} />
       </div>
       <div className="chat-anchor">
         <ChatStub />
       </div>
-      {caption && <div className="caption-anchor">{caption}</div>}
+      {caption && (
+        <div className="caption-anchor" ref={setCaptionAnchor}>
+          {caption}
+        </div>
+      )}
+      {/* Last in the DOM: Tab reaches the panel before the map; stacking is set by z-index. */}
+      {map}
       </main>
     </div>
   );

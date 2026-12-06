@@ -7,6 +7,9 @@ import { arykStreet, nodeLabel } from '../lib/labels';
 
 export type ResultTab = 'zones' | 'recs';
 
+/** Below this a volume rounds to "0 м³" and is not worth promising. */
+const MIN_SHOWN_M3 = 0.5;
+
 interface ResultTabsProps {
   graph: EngineGraph;
   result: RunResult;
@@ -55,12 +58,24 @@ export function ResultTabs({ graph, result, tab, onTab, activeZone, highlightedR
       const k = top ? (result.edges[top.edge_id]?.k_clog ?? 0) : 0;
       return t('recs.reason.clean', { pct: fmtPct(k), volume: fmtNum(rec.volume_m3) });
     }
+    return `${rebuildReason(rec)} · ${cleaningEffect(rec)}`;
+  };
+
+  const rebuildReason = (rec: Recommendation): string => {
     const top = rec.overloaded_edges[0];
     if (top) return t('recs.reason.rebuild', { pct: fmtPct(top.load) });
     const gap = rec.gap_nodes[0] ? graph.nodeById.get(rec.gap_nodes[0]) : undefined;
     if (gap) return t('recs.reason.gap', { label: nodeLabel(graph, gap.id, lang) });
-    return t('recs.reason.rebuildGeneric');
+    // Nothing upstream to blame: the district outlet itself cannot take the water.
+    const zone = result.zones.find((z) => z.node_id === rec.node_id);
+    return t(zone?.kind === 'outlet' ? 'recs.reason.outlet' : 'recs.reason.rebuildGeneric');
   };
+
+  /** clean_reduces_m3 can be 0 or negative: cleaning upstream brings more water to this zone. */
+  const cleaningEffect = (rec: Recommendation): string =>
+    rec.clean_reduces_m3 >= MIN_SHOWN_M3
+      ? t('recs.clean.helps', { volume: fmtNum(rec.clean_reduces_m3) })
+      : t('recs.clean.none');
 
   const zonesList = (
     <ul className="rows" data-testid="zones-list">

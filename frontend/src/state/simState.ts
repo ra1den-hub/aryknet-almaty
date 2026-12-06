@@ -26,7 +26,11 @@ export type SimAction =
   | { type: 'resetClog'; edgeId: string }
   | { type: 'resetAllClogs' }
   | { type: 'applyScenario'; scenario: Scenario }
+  | { type: 'restore'; snapshot: SimSnapshot }
   | { type: 'select'; selection: Selection };
+
+/** What the jury scenario puts back when it ends. */
+export type SimSnapshot = Pick<SimState, 'rain' | 'duration' | 'clog' | 'scenarioId'>;
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 /** Kills float noise from slider steps (0.1 + 0.2 …). */
@@ -66,6 +70,8 @@ export function simReducer(state: SimState, action: SimAction): SimState {
         clog: { ...action.scenario.clog },
         scenarioId: action.scenario.id,
       };
+    case 'restore':
+      return { ...state, ...action.snapshot, clog: { ...action.snapshot.clog } };
     case 'select':
       return { ...state, selection: action.selection };
   }

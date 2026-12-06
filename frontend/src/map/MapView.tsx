@@ -1,5 +1,15 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Map as MapLibre, ScaleControl, type LngLatBoundsLike, type Map as MapLibreMap, type MapLayerMouseEvent, type MapMouseEvent, type PaddingOptions } from 'maplibre-gl';
+import {
+  Map as MapLibre,
+  ScaleControl,
+  type GeoJSONSource,
+  type LngLatBoundsLike,
+  type Map as MapLibreMap,
+  type MapLayerMouseEvent,
+  type MapMouseEvent,
+  type PaddingOptions,
+} from 'maplibre-gl';
+import type { FeatureCollection, LineString } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './setupMaplibre';
 import { Construction, Droplets, Leaf, Minus, OctagonX, Plus, BrushCleaning } from 'lucide-react';
@@ -16,6 +26,7 @@ import { readMapTokens } from './mapTokens';
 import { ParticleOverlay } from './particles';
 import { pickStreetLabels } from './streetLabels';
 import { buildStyle, CHEVRON_IMAGE, chevronImage, LAYER, SRC } from './style';
+import type { MessageKey } from '../i18n/i18n';
 
 const MIN_ZOOM = 12.5;
 const MAX_ZOOM = 18;
@@ -24,6 +35,33 @@ const MAX_BOUNDS_MARGIN_M = 2000;
 const LABEL_MIN_ZOOM = 13.5;
 const PULSE_MAX = 8;
 const FLY = { zoom: 16.5, duration: 1400 } as const;
+const FIT_POINTS_MAX_ZOOM = 16.5;
+const POINT_MARGIN = 40;
+
+/**
+ * Top-down frame of `bounds` with `padding` measured from the screen edges. MapLibre 6 adds
+ * fitBounds padding to the map's current padding (left there by the last flyTo), so the camera
+ * is computed with `absolutePadding` and applied with easeTo, pitch and bearing reset.
+ */
+function frame(map: MapLibreMap, bounds: LngLatBoundsLike, padding: PaddingOptions, duration: number, maxZoom?: number): void {
+  const camera = map.cameraForBounds(bounds, { padding, absolutePadding: true, bearing: 0, pitch: 0, ...(maxZoom ? { maxZoom } : {}) });
+  if (!camera) return;
+  map.stop();
+  map.easeTo({ ...camera, padding, bearing: 0, pitch: 0, duration });
+}
+
+/** MapLibre UI strings (canvas label, attribution toggle, scale units) in the interface language. */
+function mapLocale(t: (key: MessageKey) => string): Record<string, string> {
+  return {
+    'Map.Title': t('map.aria'),
+    'AttributionControl.ToggleAttribution': t('map.attribution.toggle'),
+    'NavigationControl.ZoomIn': t('map.zoomIn'),
+    'NavigationControl.ZoomOut': t('map.zoomOut'),
+    'Marker.Title': t('map.marker'),
+    'ScaleControl.Meters': t('unit.m'),
+    'ScaleControl.Kilometers': t('unit.km'),
+  };
+}
 
 export interface CameraOptions {
   duration?: number;
@@ -31,11 +69,24 @@ export interface CameraOptions {
   pitch?: number;
   curve?: number;
   linear?: boolean;
+  /** Overrides the screen padding (e.g. room for the jury caption). */
+  padding?: PaddingOptions;
+}
+
+export interface FitOptions {
+  duration?: number;
+  padding?: PaddingOptions;
+  maxZoom?: number;
 }
 
 export interface MapHandle {
   flyTo: (at: LonLat, options?: CameraOptions) => void;
-  fitArea: (options?: CameraOptions) => void;
+  /** The whole network, top-down (pitch 0, bearing 0). `home: true` is exactly the start frame. */
+  fitArea: (options?: FitOptions & { home?: boolean }) => void;
+  /** Frame a set of points top-down, e.g. a clogged aryk together with the zone it floods. */
+  fitPoints: (points: readonly LonLat[], options?: FitOptions) => void;
+  /** Cancel any running camera animation. */
+  stop: () => void;
   edgeMidpoint: (edgeId: string) => LonLat | null;
 }
 
@@ -45,6 +96,8 @@ interface MapViewProps {
   selection: Selection;
   culprits: readonly string[];
   padding: PaddingOptions;
+  /** Padding of the start frame (no card, no caption): the frame the jury scenario returns to. */
+  homePadding: PaddingOptions;
   mobile: boolean;
   reducedMotion: boolean;
   /** Markers of recommendations are shown only after the jury step or when the list is open. */
@@ -54,6 +107,8 @@ interface MapViewProps {
   onSelectEdge: (id: string | null) => void;
   onSelectZone: (id: string) => void;
   onBasemapChange: (state: BasemapState) => void;
+  /** First complete frame drawn: the network is on screen and clickable. */
+  onReady?: () => void;
 }
 
 /** OSM (+ elevation source) attribution from the graph's meta; the optional raster brings its own. */
@@ -71,6 +126,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     selection,
     culprits,
     padding,
+    homePadding,
     mobile,
     reducedMotion,
     showRecMarkers,
@@ -79,6 +135,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     onSelectEdge,
     onSelectZone,
     onBasemapChange,
+    onReady,
   } = props;
   const { t, lang } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -89,12 +146,16 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
   resultRef.current = result;
   const paddingRef = useRef(padding);
   paddingRef.current = padding;
+  const homePaddingRef = useRef(homePadding);
+  homePaddingRef.current = homePadding;
+  const tRef = useRef(t);
+  tRef.current = t;
   const mobileRef = useRef(mobile);
   mobileRef.current = mobile;
-  const handlers = useRef({ onSelectEdge, onSelectZone, onBasemapChange, interactive });
-  handlers.current = { onSelectEdge, onSelectZone, onBasemapChange, interactive };
+  const handlers = useRef({ onSelectEdge, onSelectZone, onBasemapChange, onReady, interactive });
+  handlers.current = { onSelectEdge, onSelectZone, onBasemapChange, onReady, interactive };
 
-  const { graph, bbox, background } = dataset;
+  const { graph, bbox, background, buildings } = dataset;
   const tokens = useMemo(() => readMapTokens(), []);
   const labels = useMemo(() => pickStreetLabels(graph, lang), [graph, lang]);
 
@@ -104,9 +165,10 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     if (!container) return;
     const instance = new MapLibre({
       container,
-      style: buildStyle({ graph, background, bbox, tokens, reducedMotion }),
+      style: buildStyle({ graph, background, buildings, bbox, tokens, reducedMotion }),
       bounds: bbox as LngLatBoundsLike,
-      fitBoundsOptions: { padding: paddingRef.current },
+      fitBoundsOptions: { padding: homePaddingRef.current },
+      locale: mapLocale(tRef.current),
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,
       maxBounds: growBBox(bbox, MAX_BOUNDS_MARGIN_M) as LngLatBoundsLike,
@@ -133,7 +195,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     instance.on('load', () => {
       // Overlays (legend, sheet) are measured after the map was created: fit again with the
       // padding as it is now, without animation.
-      instance.fitBounds(bbox as LngLatBoundsLike, { padding: paddingRef.current, duration: 0 });
+      instance.fitBounds(bbox as LngLatBoundsLike, { padding: homePaddingRef.current, absolutePadding: true, duration: 0 });
       // Phones: the compact attribution starts expanded and covers the legend button. Collapse it
       // the way MapLibre does after the first drag; the (i) button still expands it.
       if (mobileRef.current) {
@@ -144,6 +206,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
       stopBasemap = watchBasemap(instance, (s) => handlers.current.onBasemapChange(s));
       setZoom(instance.getZoom());
       setMap(instance);
+      handlers.current.onReady?.();
     });
     instance.on('zoomend', () => setZoom(instance.getZoom()));
 
@@ -174,7 +237,17 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
       instance.remove();
     };
     // Created once per dataset; motion preference changes are applied by the effect below.
-  }, [graph, background, bbox, tokens]);
+  }, [graph, background, buildings, bbox, tokens]);
+
+  // --- language: MapLibre's own labels (canvas, attribution button) ------------------
+  useEffect(() => {
+    if (!map) return;
+    const container = map.getContainer();
+    map.getCanvas().setAttribute('aria-label', t('map.aria'));
+    const toggle = container.querySelector('.maplibregl-ctrl-attrib-button');
+    toggle?.setAttribute('aria-label', t('map.attribution.toggle'));
+    toggle?.setAttribute('title', t('map.attribution.toggle'));
+  }, [map, t]);
 
   // --- reduced motion: particles vs chevrons ---------------------------------
   useEffect(() => {
@@ -207,9 +280,25 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     }
     const minFlow = dataset.params.street_flow_min_lps;
     const shown = result.surface_links.filter((l) => l.flow_lps >= minFlow && l.street_id !== null);
-    const qMax = shown.reduce((m, l) => Math.max(m, l.flow_lps), 0);
+    const qMax = result.surface_links.reduce((m, l) => (l.flow_lps >= minFlow ? Math.max(m, l.flow_lps) : m), 0);
     const qn = new Map(shown.map((l) => [l.street_id as string, qMax > 0 ? Math.min(l.flow_lps / qMax, 1) : 0]));
     for (const s of graph.streets) map.setFeatureState({ source: SRC.streets, id: s.id }, { qn: qn.get(s.id) ?? 0 });
+    // Links without a street between their nodes: a straight line (architecture §6.2).
+    const direct = result.surface_links.filter((l) => l.flow_lps >= minFlow && l.street_id === null);
+    const lines: FeatureCollection<LineString> = {
+      type: 'FeatureCollection',
+      features: direct.flatMap((l) => {
+        const a = graph.nodeById.get(l.from);
+        const b = graph.nodeById.get(l.to);
+        if (!a || !b) return [];
+        return [{
+          type: 'Feature' as const,
+          properties: { qn: qMax > 0 ? Math.min(l.flow_lps / qMax, 1) : 0 },
+          geometry: { type: 'LineString' as const, coordinates: [[a.lon, a.lat], [b.lon, b.lat]] },
+        }];
+      }),
+    };
+    map.getSource<GeoJSONSource>(SRC.directWater)?.setData(lines);
     particlesRef.current?.update(graph, result);
   }, [map, graph, result, dataset.params.street_flow_min_lps, reducedMotion]);
 
@@ -237,18 +326,34 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     (): MapHandle => ({
       flyTo: (at, o = {}) => {
         if (!map) return;
-        const options = { center: at, zoom: o.zoom ?? FLY.zoom, pitch: o.pitch ?? 0, padding: paddingRef.current };
+        const options = { center: at, zoom: o.zoom ?? FLY.zoom, pitch: o.pitch ?? 0, bearing: 0, padding: o.padding ?? paddingRef.current };
         if (reducedMotion) map.jumpTo(options);
         else if (o.linear) map.easeTo({ ...options, duration: o.duration ?? FLY.duration, easing: (x) => x });
         else map.flyTo({ ...options, duration: o.duration ?? FLY.duration, curve: o.curve ?? 1.42, essential: false });
       },
       fitArea: (o = {}) => {
         if (!map) return;
-        map.fitBounds(bbox as LngLatBoundsLike, {
-          padding: paddingRef.current,
-          pitch: o.pitch ?? 0,
-          duration: reducedMotion ? 0 : (o.duration ?? 1200),
-        });
+        const padding = o.padding ?? (o.home ? homePaddingRef.current : paddingRef.current);
+        frame(map, bbox as LngLatBoundsLike, padding, reducedMotion ? 0 : (o.duration ?? 1200), o.maxZoom);
+      },
+      fitPoints: (points, o = {}) => {
+        if (!map || points.length === 0) return;
+        const bounds = points.reduce<[number, number, number, number]>(
+          ([w, s2, e, n], [lon, lat]) => [Math.min(w, lon), Math.min(s2, lat), Math.max(e, lon), Math.max(n, lat)],
+          [Infinity, Infinity, -Infinity, -Infinity],
+        );
+        const base = o.padding ?? paddingRef.current;
+        // points are marker anchors: leave room for the markers drawn around them
+        const padding = {
+          top: (base.top ?? 0) + POINT_MARGIN,
+          bottom: (base.bottom ?? 0) + POINT_MARGIN,
+          left: (base.left ?? 0) + POINT_MARGIN,
+          right: (base.right ?? 0) + POINT_MARGIN,
+        };
+        frame(map, bounds, padding, reducedMotion ? 0 : (o.duration ?? 1200), o.maxZoom ?? FIT_POINTS_MAX_ZOOM);
+      },
+      stop: () => {
+        map?.stop();
       },
       edgeMidpoint: (id) => {
         const a = graph.arykById.get(id);
@@ -288,7 +393,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
   const streetName = (id: string) => arykStreet(graph, id, lang);
 
   return (
-    <div className="map-root" data-testid="map">
+    <div className="map-root" data-testid="map" data-ready={map ? 'true' : 'false'}>
       <div ref={containerRef} className="map-canvas" role="application" aria-label={t('map.aria')} />
       {map && (
         <>
