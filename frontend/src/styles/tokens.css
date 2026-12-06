@@ -1,0 +1,46 @@
+:root {
+  color-scheme: dark;
+  /* фон и линии */
+  --bg-0: #06101F; --bg-1: #0B1A30; --bg-2: #12263F; --bg-3: #1A3352;
+  --line: #24405F; --line-control: #4F78A8;
+  /* текст */
+  --text-1: #E8F1FA; --text-2: #A3B8CF; --text-3: #7F97B3; --ink: #04121F;
+  /* смысловые */
+  --water: #22D3FF; --water-dim: #2B9BD9; --water-idle: #2A5B85; --water-core: #BDF3FF;
+  --warn: #FFD23F; --road: #FF8A1F; --flood: #FF4558; --flood-text: #FF7A88;
+  --focus: #7DE3FF;
+  --water-a12: rgb(34 211 255 / .12); --road-a16: rgb(255 138 31 / .16); --flood-a16: rgb(255 69 88 / .16);
+  /* карта: офлайн-подложка */
+  --map-street-minor: #1B3554; --map-street-major: #24476C; --map-outside: #040B16; --map-frame: #2C4D75;
+  /* типографика */
+  --font: 'Golos Text Variable', 'Golos Text', system-ui, 'Segoe UI', sans-serif;
+  --fs-hero: clamp(2.75rem, 9vw, 7rem); --fs-h1: clamp(1.5rem, 3vw, 2.25rem);
+  --fs-stat: 1.75rem; --fs-h2: 1.25rem; --fs-body: .9375rem; --fs-ui: .875rem; --fs-label: .75rem; --fs-micro: .75rem;
+  --fw-regular: 400; --fw-medium: 500; --fw-semibold: 600; --fw-bold: 700;
+  /* отступы */
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px; --s-6: 24px; --s-8: 32px; --s-12: 48px; --s-18: 72px;
+  /* форма */
+  --r-1: 4px; --r-2: 8px; --r-3: 12px;
+  --h-control: 36px; --h-touch: 44px; --h-cta: 56px;
+  --panel-w: 380px; --card-w: 340px; --topbar-h: 56px;
+  /* тени и свечения */
+  --shadow-panel: 0 8px 24px rgb(2 8 18 / .55);
+  --glow-water: 0 0 0 1px rgb(34 211 255 / .35), 0 0 18px rgb(34 211 255 / .35);
+  --glow-flood: 0 0 16px rgb(255 69 88 / .55);
+  --ring: 0 0 0 2px var(--bg-0), 0 0 0 4px var(--focus);
+  /* слои */
+  --z-map: 0; --z-map-markers: 10; --z-panel: 20; --z-topbar: 30; --z-sheet: 40;
+  --z-caption: 50; --z-toast: 60; --z-modal: 70;
+  /* движение */
+  --ease-out: cubic-bezier(.22, 1, .36, 1);      /* появление, шторка */
+  --ease-in-out: cubic-bezier(.65, 0, .35, 1);   /* перемещения */
+  --ease-back: cubic-bezier(.34, 1.56, .64, 1);  /* «падение» маркера */
+  --t-fast: 120ms; --t-base: 200ms; --t-slow: 320ms; --t-sheet: 360ms;
+  --t-pulse: 2200ms; --t-count: 900ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-fast: 0ms; --t-base: 0ms; --t-slow: 0ms; --t-sheet: 0ms; --t-count: 0ms; }
+}
+body { margin: 0; background: var(--bg-0); color: var(--text-1); font: var(--fw-regular) var(--fs-body)/1.45 var(--font); }
+.num { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; }
+:focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--r-2); }

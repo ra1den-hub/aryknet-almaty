@@ -1,0 +1,32 @@
+import type { FeatureCollection, LineString, MultiLineString, Polygon } from 'geojson';
+import type { EngineGraph, RuntimeParams } from '../engine/types';
+
+/** `data/scenarios.json` (architecture §5.5). */
+export interface Scenario {
+  id: string;
+  title_key: string;
+  rain_mm_h: number;
+  duration_min: number;
+  clog: Record<string, number>;
+}
+
+export interface BackgroundProps {
+  kind: 'street' | 'river' | string;
+  highway?: string;
+  name?: string;
+}
+
+/** `data/streets.geojson`: all street lines of the frame plus the river (offline basemap). */
+export type BackgroundCollection = FeatureCollection<LineString | MultiLineString | Polygon, BackgroundProps>;
+
+export type BBox = [number, number, number, number];
+
+export interface Dataset {
+  graph: EngineGraph;
+  params: RuntimeParams;
+  background: BackgroundCollection;
+  scenarios: Scenario[];
+  bbox: BBox;
+  /** True while Miku's real `aryk_graph.geojson` is not in `data/` yet. */
+  isMock: boolean;
+}
