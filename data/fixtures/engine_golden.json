@@ -1,0 +1,735 @@
+[
+ {
+  "id": "toy_clean_10",
+  "graph": "toy",
+  "input": {
+   "rain_mm_h": 10,
+   "duration_min": 30,
+   "clog": {}
+  },
+  "output": {
+   "model_version": "1",
+   "input": {
+    "rain_mm_h": 10,
+    "duration_min": 30,
+    "clog": {}
+   },
+   "edges": {
+    "a_n001_n002_L": {
+     "flow_lps": 5.769230769230769,
+     "capacity_lps": 60.0,
+     "load": 0.09615384615384616,
+     "k_clog": 0.0
+    },
+    "a_n001_n002_R": {
+     "flow_lps": 5.769230769230769,
+     "capacity_lps": 60.0,
+     "load": 0.09615384615384616,
+     "k_clog": 0.0
+    },
+    "a_n001_n003_R": {
+     "flow_lps": 0.9615384615384616,
+     "capacity_lps": 10.0,
+     "load": 0.09615384615384616,
+     "k_clog": 0.0
+    },
+    "a_n002_n004_R": {
+     "flow_lps": 21.955128205128204,
+     "capacity_lps": 90.0,
+     "load": 0.24394586894586895,
+     "k_clog": 0.0
+    },
+    "a_n004_n005_R": {
+     "flow_lps": 1.0936285936285937,
+     "capacity_lps": 5.0,
+     "load": 0.21872571872571872,
+     "k_clog": 0.0
+    },
+    "a_n004_n006_L": {
+     "flow_lps": 17.4980574980575,
+     "capacity_lps": 80.0,
+     "load": 0.21872571872571872,
+     "k_clog": 0.0
+    },
+    "a_n004_n006_R": {
+     "flow_lps": 17.4980574980575,
+     "capacity_lps": 80.0,
+     "load": 0.21872571872571872,
+     "k_clog": 0.0
+    }
+   },
+   "nodes": {
+    "n001": {
+     "q_local_lps": 12.5,
+     "aryk_in_lps": 0.0,
+     "surface_in_lps": 0.0,
+     "spill_lps": 0.0,
+     "surface_out_lps": 0.0,
+     "ponded_lps": 0.0,
+     "to_collector_lps": 0.0
+    },
+    "n002": {
+     "q_local_lps": 10.416666666666666,
+     "aryk_in_lps": 11.538461538461538,
+     "surface_in_lps": 0.0,
+     "spill_lps": 0.0,
+     "surface_out_lps": 0.0,
+     "ponded_lps": 0.0,
+     "to_collector_lps": 0.0
+    },
+    "n003": {
+     "q_local_lps": 3.125,
+     "aryk_in_lps": 0.9615384615384616,
+     "surface_in_lps": 0.0,
+     "spill_lps": 4.086538461538462,
+     "surface_out_lps": 4.086538461538462,
+     "ponded_lps": 0.0,
+     "to_collector_lps": 0.0
+    },
+    "n004": {
+     "q_local_lps": 12.5,
+     "aryk_in_lps": 21.955128205128204,
+     "surface_in_lps": 4.086538461538462,
+     "spill_lps": 0.0,
+     "surface_out_lps": 2.451923076923077,
+     "ponded_lps": 0.0,
+     "to_collector_lps": 0.0
+    },
+    "n005": {
+     "q_local_lps": 1.0416666666666667,
+     "aryk_in_lps": 1.0936285936285937,
+     "surface_in_lps": 0.0,
+     "spill_lps": 2.13529526029526,
+     "surface_out_lps": 2.13529526029526,
+     "ponded_lps": 2.13529526029526,
+     "to_collector_lps": 0.0
+    },
+    "n006": {
+     "q_local_lps": 8.333333333333334,
+     "aryk_in_lps": 34.996114996115,
+     "surface_in_lps": 2.451923076923077,
+     "spill_lps": 0.0,
+     "surface_out_lps": 1.4711538461538463,
+     "ponded_lps": 1.4711538461538463,
+     "to_collector_lps": 44.310217560217566
+    }
+   },
+   "surface_links": [
+    {
+     "from": "n003",
+     "to": "n004",
+     "street_id": "s_n003_n004",
+     "flow_lps": 4.086538461538462
+    },
+    {
+     "from": "n004",
+     "to": "n006",
+     "street_id": "s_n004_n006",
+     "flow_lps": 2.451923076923077
+    }
+   ],
+   "zones": [],
+   "totals": {
+    "runoff_m3": 86.25,
+    "to_collector_m3": 79.75839160839163,
+    "ponded_m3": 6.491608391608391,
+    "balance_error_lps": -8.43769498715119e-15
+   },
+   "recommendations": []
+  }
+ },
+ {
+  "id": "toy_clean_35",
+  "graph": "toy",
+  "input": {
+   "rain_mm_h": 35,
+   "duration_min": 30,
+   "clog": {}
+  },
+  "output": {
+   "model_version": "1",
+   "input": {
+    "rain_mm_h": 35,
+    "duration_min": 30,
+    "clog": {}
+   },
+   "edges": {
+    "a_n001_n002_L": {
+     "flow_lps": 20.192307692307693,
+     "capacity_lps": 60.0,
+     "load": 0.33653846153846156,
+     "k_clog": 0.0
+    },
+    "a_n001_n002_R": {
+     "flow_lps": 20.192307692307693,
+     "capacity_lps": 60.0,
+     "load": 0.33653846153846156,
+     "k_clog": 0.0
+    },
+    "a_n001_n003_R": {
+     "flow_lps": 3.3653846153846154,
+     "capacity_lps": 10.0,
+     "load": 0.33653846153846156,
+     "k_clog": 0.0
+    },
+    "a_n002_n004_R": {
+     "flow_lps": 76.84294871794873,
+     "capacity_lps": 90.0,
+     "load": 0.8538105413105415,
+     "k_clog": 0.0
+    },
+    "a_n004_n005_R": {
+     "flow_lps": 3.8277000777000776,
+     "capacity_lps": 5.0,
+     "load": 0.7655400155400155,
+     "k_clog": 0.0
+    },
+    "a_n004_n006_L": {
+     "flow_lps": 61.24320124320124,
+     "capacity_lps": 80.0,
+     "load": 0.7655400155400155,
+     "k_clog": 0.0
+    },
+    "a_n004_n006_R": {
+     "flow_lps": 61.24320124320124,
+     "capacity_lps": 80.0,
+     "load": 0.7655400155400155,
+     "k_clog": 0.0
+    }
+   },
+   "nodes": {
+    "n001": {
+     "q_local_lps": 43.75,
+     "aryk_in_lps": 0.0,
+     "surface_in_lps": 0.0,
+     "spill_lps": 0.0,
+     "surface_out_lps": 0.0,
+     "ponded_lps": 0.0,
+     "to_collector_lps": 0.0
+    },
+    "n002": {
+     "q_local_lps": 36.458333333333336,
+     "aryk_in_lps": 40.38461538461539,
+     "surface_in_lps": 0.0,
+     "spill_lps": 0.0,
+     "surface_out_lps": 0.0,
+     "ponded_lps": 0.0,
+     "to_collector_lps": 0.0
+    },
+    "n003": {
+     "q_local_lps": 10.9375,
+     "aryk_in_lps": 3.3653846153846154,
+     "surface_in_lps": 0.0,
+     "spill_lps": 14.302884615384615,
+     "surface_out_lps": 14.302884615384615,
+     "ponded_lps": 0.0,
+     "to_collector_lps": 0.0
+    },
+    "n004": {
+     "q_local_lps": 43.75,
+     "aryk_in_lps": 76.84294871794873,
+     "surface_in_lps": 14.302884615384615,
+     "spill_lps": 0.0,
+     "surface_out_lps": 8.581730769230768,
+     "ponded_lps": 0.0,
+     "to_collector_lps": 0.0
+    },
+    "n005": {
+     "q_local_lps": 3.6458333333333335,
+     "aryk_in_lps": 3.8277000777000776,
+     "surface_in_lps": 0.0,
+     "spill_lps": 7.4735334110334115,
+     "surface_out_lps": 7.4735334110334115,
+     "ponded_lps": 7.4735334110334115,
+     "to_collector_lps": 0.0
+    },
+    "n006": {
+     "q_local_lps": 29.166666666666668,
+     "aryk_in_lps": 122.48640248640248,
+     "surface_in_lps": 8.581730769230768,
+     "spill_lps": 5.085761460761461,
+     "surface_out_lps": 10.23479992229992,
+     "ponded_lps": 10.23479992229992,
+     "to_collector_lps": 150.0
+    }
+   },
+   "surface_links": [
+    {
+     "from": "n003",
+     "to": "n004",
+     "street_id": "s_n003_n004",
+     "flow_lps": 14.302884615384615
+    },
+    {
+     "from": "n004",
+     "to": "n006",
+     "street_id": "s_n004_n006",
+     "flow_lps": 8.581730769230768
+    }
+   ],
+   "zones": [
+    {
+     "node_id": "n006",
+     "lon": 76.9512,
+     "lat": 43.2422,
+     "label": "Центральная × Граничная",
+     "kind": "outlet",
+     "inflow_lps": 10.23479992229992,
+     "volume_m3": 18.422639860139856,
+     "level": 1
+    },
+    {
+     "node_id": "n005",
+     "lon": 76.9525,
+     "lat": 43.2418,
+     "label": "Восточная (низина)",
+     "kind": "sink",
+     "inflow_lps": 7.4735334110334115,
+     "volume_m3": 13.45236013986014,
+     "level": 1
+    }
+   ],
+   "totals": {
+    "runoff_m3": 301.875,
+    "to_collector_m3": 270.0,
+    "ponded_m3": 31.875,
+    "balance_error_lps": 1.0658141036401503e-14
+   },
+   "recommendations": [
+    {
+     "node_id": "n006",
+     "action": "rebuild",
+     "volume_m3": 18.422639860139856,
+     "volume_clean_m3": 18.422639860139856,
+     "clean_reduces_m3": 0.0,
+     "clean_edges": [],
+     "overloaded_edges": [],
+     "gap_nodes": [
+      "n003"
+     ]
+    },
+    {
+     "node_id": "n005",
+     "action": "rebuild",
+     "volume_m3": 13.45236013986014,
+     "volume_clean_m3": 13.45236013986014,
+     "clean_reduces_m3": 0.0,
+     "clean_edges": [],
+     "overloaded_edges": [],
+     "gap_nodes": [
+      "n003",
+      "n005"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "id": "toy_clog_20",
+  "graph": "toy",
+  "input": {
+   "rain_mm_h": 20,
+   "duration_min": 30,
+   "clog": {
+    "a_n001_n002_L": 1.0,
+    "a_n002_n004_R": 0.8
+   }
+  },
+  "output": {
+   "model_version": "1",
+   "input": {
+    "rain_mm_h": 20,
+    "duration_min": 30,
+    "clog": {
+     "a_n001_n002_L": 1.0,
+     "a_n002_n004_R": 0.8
+    }
+   },
+   "edges": {
+    "a_n001_n002_L": {
+     "flow_lps": 0.0,
+     "capacity_lps": 0.0,
+     "load": 0.0,
+     "k_clog": 1.0
+    },
+    "a_n001_n002_R": {
+     "flow_lps": 21.428571428571427,
+     "capacity_lps": 60.0,
+     "load": 0.3571428571428571,
+     "k_clog": 0.0
+    },
+    "a_n001_n003_R": {
+     "flow_lps": 3.5714285714285716,
+     "capacity_lps": 10.0,
+     "load": 0.35714285714285715,
+     "k_clog": 0.0
+    },
+    "a_n002_n004_R": {
+     "flow_lps": 17.999999999999996,
+     "capacity_lps": 17.999999999999996,
+     "load": 1.0,
+     "k_clog": 0.8
+    },
+    "a_n004_n005_R": {
+     "flow_lps": 1.7161616161616162,
+     "capacity_lps": 5.0,
+     "load": 0.3432323232323232,
+     "k_clog": 0.0
+    },
+    "a_n004_n006_L": {
+     "flow_lps": 27.45858585858586,
+     "capacity_lps": 80.0,
+     "load": 0.3432323232323232,
+     "k_clog": 0.0
+    },
+    "a_n004_n006_R": {
+     "flow_lps": 27.45858585858586,
+     "capacity_lps": 80.0,
+     "load": 0.3432323232323232,
+     "k_clog": 0.0
+    }
+   },
+   "nodes": {
+    "n001": {
+     "q_local_lps": 25.0,
+     "aryk_in_lps": 0.0,
+     "surface_in_lps": 0.0,
+     "spill_lps": 0.0,
+     "surface_out_lps": 0.0,
+     "ponded_lps": 0.0,
+     "to_collector_lps": 0.0
+    },
+    "n002": {
+     "q_local_lps": 20.833333333333332,
+     "aryk_in_lps": 21.428571428571427,
+     "surface_in_lps": 0.0,
+     "spill_lps": 24.261904761904763,
+     "surface_out_lps": 24.261904761904763,
+     "ponded_lps": 0.0,
+     "to_collector_lps": 0.0
+    },
+    "n003": {
+     "q_local_lps": 6.25,
+     "aryk_in_lps": 3.5714285714285716,
+     "surface_in_lps": 0.0,
+     "spill_lps": 9.821428571428571,
+     "surface_out_lps": 9.821428571428571,
+     "ponded_lps": 0.0,
+     "to_collector_lps": 0.0
+    },
+    "n004": {
+     "q_local_lps": 25.0,
+     "aryk_in_lps": 17.999999999999996,
+     "surface_in_lps": 34.083333333333336,
+     "spill_lps": 0.0,
+     "surface_out_lps": 20.45,
+     "ponded_lps": 0.0,
+     "to_collector_lps": 0.0
+    },
+    "n005": {
+     "q_local_lps": 2.0833333333333335,
+     "aryk_in_lps": 1.7161616161616162,
+     "surface_in_lps": 0.0,
+     "spill_lps": 3.7994949494949495,
+     "surface_out_lps": 3.7994949494949495,
+     "ponded_lps": 3.7994949494949495,
+     "to_collector_lps": 0.0
+    },
+    "n006": {
+     "q_local_lps": 16.666666666666668,
+     "aryk_in_lps": 54.91717171717172,
+     "surface_in_lps": 20.45,
+     "spill_lps": 0.0,
+     "surface_out_lps": 12.27,
+     "ponded_lps": 12.27,
+     "to_collector_lps": 79.76383838383839
+    }
+   },
+   "surface_links": [
+    {
+     "from": "n002",
+     "to": "n004",
+     "street_id": "s_n002_n004",
+     "flow_lps": 24.261904761904763
+    },
+    {
+     "from": "n003",
+     "to": "n004",
+     "street_id": "s_n003_n004",
+     "flow_lps": 9.821428571428571
+    },
+    {
+     "from": "n004",
+     "to": "n006",
+     "street_id": "s_n004_n006",
+     "flow_lps": 20.45
+    }
+   ],
+   "zones": [
+    {
+     "node_id": "n006",
+     "lon": 76.9512,
+     "lat": 43.2422,
+     "label": "Центральная × Граничная",
+     "kind": "outlet",
+     "inflow_lps": 12.27,
+     "volume_m3": 22.085999999999995,
+     "level": 1
+    }
+   ],
+   "totals": {
+    "runoff_m3": 172.5,
+    "to_collector_m3": 143.5749090909091,
+    "ponded_m3": 28.92509090909091,
+    "balance_error_lps": -1.0658141036401503e-14
+   },
+   "recommendations": [
+    {
+     "node_id": "n006",
+     "action": "clean",
+     "volume_m3": 22.085999999999995,
+     "volume_clean_m3": 5.296153846153847,
+     "clean_reduces_m3": 16.78984615384615,
+     "clean_edges": [
+      {
+       "edge_id": "a_n002_n004_R",
+       "reduces_m3": 15.721714285714281
+      }
+     ],
+     "overloaded_edges": [],
+     "gap_nodes": []
+    }
+   ]
+  }
+ },
+ {
+  "id": "toy_clog_60_long",
+  "graph": "toy",
+  "input": {
+   "rain_mm_h": 60,
+   "duration_min": 90,
+   "clog": {
+    "a_n004_n006_L": 1.0,
+    "a_n001_n003_R": 0.3
+   }
+  },
+  "output": {
+   "model_version": "1",
+   "input": {
+    "rain_mm_h": 60,
+    "duration_min": 90,
+    "clog": {
+     "a_n001_n003_R": 0.3,
+     "a_n004_n006_L": 1.0
+    }
+   },
+   "edges": {
+    "a_n001_n002_L": {
+     "flow_lps": 35.43307086614173,
+     "capacity_lps": 60.0,
+     "load": 0.5905511811023623,
+     "k_clog": 0.0
+    },
+    "a_n001_n002_R": {
+     "flow_lps": 35.43307086614173,
+     "capacity_lps": 60.0,
+     "load": 0.5905511811023623,
+     "k_clog": 0.0
+    },
+    "a_n001_n003_R": {
+     "flow_lps": 4.133858267716535,
+     "capacity_lps": 7.0,
+     "load": 0.5905511811023622,
+     "k_clog": 0.3
+    },
+    "a_n002_n004_R": {
+     "flow_lps": 90.0,
+     "capacity_lps": 90.0,
+     "load": 1.0,
+     "k_clog": 0.0
+    },
+    "a_n004_n005_R": {
+     "flow_lps": 5.0,
+     "capacity_lps": 5.0,
+     "load": 1.0,
+     "k_clog": 0.0
+    },
+    "a_n004_n006_L": {
+     "flow_lps": 0.0,
+     "capacity_lps": 0.0,
+     "load": 1.0,
+     "k_clog": 1.0
+    },
+    "a_n004_n006_R": {
+     "flow_lps": 80.0,
+     "capacity_lps": 80.0,
+     "load": 1.0,
+     "k_clog": 0.0
+    }
+   },
+   "nodes": {
+    "n001": {
+     "q_local_lps": 75.0,
+     "aryk_in_lps": 0.0,
+     "surface_in_lps": 0.0,
+     "spill_lps": 0.0,
+     "surface_out_lps": 0.0,
+     "ponded_lps": 0.0,
+     "to_collector_lps": 0.0
+    },
+    "n002": {
+     "q_local_lps": 62.5,
+     "aryk_in_lps": 70.86614173228347,
+     "surface_in_lps": 0.0,
+     "spill_lps": 43.36614173228347,
+     "surface_out_lps": 43.36614173228347,
+     "ponded_lps": 0.0,
+     "to_collector_lps": 0.0
+    },
+    "n003": {
+     "q_local_lps": 18.75,
+     "aryk_in_lps": 4.133858267716535,
+     "surface_in_lps": 0.0,
+     "spill_lps": 22.883858267716533,
+     "surface_out_lps": 22.883858267716533,
+     "ponded_lps": 0.0,
+     "to_collector_lps": 0.0
+    },
+    "n004": {
+     "q_local_lps": 75.0,
+     "aryk_in_lps": 90.0,
+     "surface_in_lps": 66.25,
+     "spill_lps": 106.5,
+     "surface_out_lps": 146.25,
+     "ponded_lps": 0.0,
+     "to_collector_lps": 0.0
+    },
+    "n005": {
+     "q_local_lps": 6.25,
+     "aryk_in_lps": 5.0,
+     "surface_in_lps": 0.0,
+     "spill_lps": 11.25,
+     "surface_out_lps": 11.25,
+     "ponded_lps": 11.25,
+     "to_collector_lps": 0.0
+    },
+    "n006": {
+     "q_local_lps": 50.0,
+     "aryk_in_lps": 80.0,
+     "surface_in_lps": 146.25,
+     "spill_lps": 38.5,
+     "surface_out_lps": 126.25,
+     "ponded_lps": 126.25,
+     "to_collector_lps": 150.0
+    }
+   },
+   "surface_links": [
+    {
+     "from": "n002",
+     "to": "n004",
+     "street_id": "s_n002_n004",
+     "flow_lps": 43.36614173228347
+    },
+    {
+     "from": "n003",
+     "to": "n004",
+     "street_id": "s_n003_n004",
+     "flow_lps": 22.883858267716533
+    },
+    {
+     "from": "n004",
+     "to": "n006",
+     "street_id": "s_n004_n006",
+     "flow_lps": 146.25
+    }
+   ],
+   "zones": [
+    {
+     "node_id": "n006",
+     "lon": 76.9512,
+     "lat": 43.2422,
+     "label": "Центральная × Граничная",
+     "kind": "outlet",
+     "inflow_lps": 126.25,
+     "volume_m3": 681.75,
+     "level": 3
+    },
+    {
+     "node_id": "n005",
+     "lon": 76.9525,
+     "lat": 43.2418,
+     "label": "Восточная (низина)",
+     "kind": "sink",
+     "inflow_lps": 11.25,
+     "volume_m3": 60.75,
+     "level": 2
+    }
+   ],
+   "totals": {
+    "runoff_m3": 1552.5,
+    "to_collector_m3": 810.0,
+    "ponded_m3": 742.5,
+    "balance_error_lps": 0.0
+   },
+   "recommendations": [
+    {
+     "node_id": "n006",
+     "action": "rebuild",
+     "volume_m3": 681.75,
+     "volume_clean_m3": 681.75,
+     "clean_reduces_m3": 0.0,
+     "clean_edges": [],
+     "overloaded_edges": [
+      {
+       "edge_id": "a_n002_n004_R",
+       "load": 1.0,
+       "spill_lps": 41.730769230769226
+      },
+      {
+       "edge_id": "a_n004_n005_R",
+       "load": 1.0,
+       "spill_lps": 26.5
+      },
+      {
+       "edge_id": "a_n004_n006_L",
+       "load": 1.0,
+       "spill_lps": 26.5
+      }
+     ],
+     "gap_nodes": [
+      "n003"
+     ]
+    },
+    {
+     "node_id": "n005",
+     "action": "rebuild",
+     "volume_m3": 60.75,
+     "volume_clean_m3": 60.75,
+     "clean_reduces_m3": 0.0,
+     "clean_edges": [],
+     "overloaded_edges": [
+      {
+       "edge_id": "a_n002_n004_R",
+       "load": 1.0,
+       "spill_lps": 41.730769230769226
+      },
+      {
+       "edge_id": "a_n004_n005_R",
+       "load": 1.0,
+       "spill_lps": 26.5
+      },
+      {
+       "edge_id": "a_n004_n006_L",
+       "load": 1.0,
+       "spill_lps": 26.5
+      }
+     ],
+     "gap_nodes": [
+      "n003",
+      "n005"
+     ]
+    }
+   ]
+  }
+ }
+]
