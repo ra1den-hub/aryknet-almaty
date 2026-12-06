@@ -26,6 +26,8 @@ export async function openMap(page: Page, path = '/map'): Promise<void> {
   await page.goto(path);
   await expect(page.getByTestId('map')).toBeVisible();
   await expect(page.locator('.maplibregl-canvas')).toBeVisible();
+  // panels are hidden until the first map frame; the app marks the map root when it is ready
+  await expect(page.locator('[data-testid=map][data-ready=true]')).toBeAttached();
   // desktop: the totals tiles are in the side panel; mobile: the sheet peek with the jury button
   await expect(page.getByTestId('total-runoff').or(page.getByTestId('peek-summary'))).toBeVisible();
 }
