@@ -231,3 +231,47 @@ def test_output_shape(toy, params):
     froms = [link["from"] for link in res["surface_links"]]
     assert froms == sorted(froms)
     assert all(link["flow_lps"] > 0 for link in res["surface_links"])
+
+
+# -- contract clarifications (docs/model_card.md, "Как читать поля результата")
+
+
+def test_zone_thresholds_are_inclusive(toy, params):
+    inp = {"rain_mm_h": 60, "duration_min": 90, "clog": {}}
+    z0 = ge.run(toy, params, inp)["zones"][0]
+    v = z0["volume_m3"]
+    p = copy.deepcopy(params)
+    p["runtime"]["zone_min_volume_m3"] = v
+    p["runtime"]["zone_levels_m3"] = [v, v * 10]
+    (z,) = [z for z in ge.simulate(toy, p, inp)["zones"] if z["node_id"] == z0["node_id"]]
+    assert z["level"] == 2  # volume exactly on a threshold counts as reaching it
+    assert z["inflow_lps"] == ge.simulate(toy, p, inp)["nodes"][z0["node_id"]]["ponded_lps"]
+
+
+def test_ancestors_include_target(toy, params):
+    clean = ge.simulate(toy, params, {"rain_mm_h": 60, "duration_min": 90, "clog": {}})
+    anc = ge._ancestors(toy, clean, "n006")
+    assert "n006" in anc and anc[-1] == "n006"  # sorted by order; the zone itself is the lowest
+    assert ge._ancestors(toy, clean, "n001") == ["n001"]  # no upstream: only the node itself
+
+
+def test_street_id_is_null_without_street_feature(toy_geojson, params):
+    gj = copy.deepcopy(toy_geojson)
+    gj["features"] = [f for f in gj["features"] if f["properties"]["kind"] != "street"]
+    res = ge.simulate(ge.load_graph(gj), params, {"rain_mm_h": 60, "duration_min": 90, "clog": {}})
+    assert res["surface_links"]
+    assert all(link["street_id"] is None for link in res["surface_links"])
+
+
+def test_clean_reduces_can_be_negative_on_pilot(params):
+    """Cleaning upstream aryks can send more water to a zone: clean_reduces_m3 < 0 is a valid output."""
+    from app.paths import GRAPH_FILE
+
+    pilot = ge.load_graph_file(GRAPH_FILE)
+    clog = {"a_n015_n014_R": 1.0, "a_n028_n027_L": 0.9, "a_n015_n014_L": 0.9, "a_n017_n018_R": 1.0,
+            "a_n029_n028_R": 0.5, "a_n011_n010_R": 0.9, "a_n017_n018_L": 0.5}
+    res = ge.run(pilot, params, {"rain_mm_h": 60, "duration_min": 60, "clog": clog})
+    rec = {r["node_id"]: r for r in res["recommendations"]}["n024"]
+    assert rec["action"] == "rebuild"
+    assert rec["clean_reduces_m3"] < 0
+    assert rec["clean_reduces_m3"] == pytest.approx(rec["volume_m3"] - rec["volume_clean_m3"])
