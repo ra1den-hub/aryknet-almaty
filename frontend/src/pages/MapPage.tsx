@@ -1,0 +1,402 @@
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Layers, TriangleAlert, X } from 'lucide-react';
+import type { PaddingOptions } from 'maplibre-gl';
+import { loadDataset } from '../data/dataset';
+import type { Dataset } from '../data/types';
+import { run } from '../engine/graphEngine';
+import type { Recommendation, Zone } from '../engine/types';
+import { useI18n } from '../i18n/i18n';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useIsMobile, useMediaQuery, useReducedMotion } from '../hooks/useMediaQuery';
+import { fmtNum } from '../lib/format';
+import { MapView, type MapHandle } from '../map/MapView';
+import type { BasemapState } from '../map/basemap';
+import { initialSimState, simReducer, toSimInput } from '../state/simState';
+import { useJuryScenario } from '../state/useJuryScenario';
+import { BottomSheet, snapHeight, type SheetSnap } from '../components/BottomSheet';
+import { JuryButton } from '../components/JuryButton';
+import { JuryCaption } from '../components/JuryCaption';
+import { Disclaimer, Legend } from '../components/Legend';
+import { RainPanel } from '../components/RainPanel';
+import { ResultTabs, recTarget, type ResultTab } from '../components/ResultTabs';
+import { SegmentCard } from '../components/SegmentCard';
+import { ChatStub, PhotoStubRow } from '../components/StageTwoStubs';
+import { TopBar } from '../components/TopBar';
+import { TotalsPanel } from '../components/TotalsPanel';
+import { useToast } from '../components/Toasts';
+
+type LoadState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; dataset: Dataset };
+
+export default function MapPage() {
+  const { t } = useI18n();
+  const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setState({ status: 'loading' });
+    loadDataset()
+      .then((dataset) => !cancelled && setState({ status: 'ready', dataset }))
+      .catch((error: unknown) => !cancelled && setState({ status: 'error', message: error instanceof Error ? error.message : String(error) }));
+    return () => {
+      cancelled = true;
+    };
+  }, [attempt]);
+
+  if (state.status === 'ready') return <MapScreen dataset={state.dataset} />;
+  return (
+    <div className="map-page">
+      <TopBar offline={false} mock={false} compact={false} />
+      <div className="map-status" role={state.status === 'error' ? 'alert' : 'status'}>
+        {state.status === 'loading' ? (
+          <>
+            <span className="visually-hidden">{t('map.loading')}</span>
+            <div className="skeleton" aria-hidden="true" />
+            <div className="skeleton" aria-hidden="true" />
+            <div className="skeleton" aria-hidden="true" />
+          </>
+        ) : (
+          <>
+            <p className="map-status__error">
+              <TriangleAlert size={20} strokeWidth={1.75} aria-hidden="true" />
+              {t('map.error')}
+            </p>
+            <p className="map-status__detail">{state.message}</p>
+            <button type="button" className="btn btn-secondary" onClick={() => setAttempt((n) => n + 1)}>
+              {t('map.retry')}
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type MobileTab = 'rain' | 'totals' | 'advice' | 'segment';
+
+const PANEL = { desktop: 380, tablet: 320 } as const;
+const CARD = { desktop: 340, tablet: 300 } as const;
+const GAP = 12;
+const TOPBAR_OFFSET = 68;
+const DEBOUNCE_MS = 120;
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  return target instanceof HTMLInputElement ? target.type !== 'range' : target instanceof HTMLTextAreaElement;
+}
+
+function MapScreen({ dataset }: { dataset: Dataset }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const { graph, params } = dataset;
+  const mobile = useIsMobile();
+  const tablet = useMediaQuery('(min-width: 768px) and (max-width: 1023.98px)');
+  const shortScreen = useMediaQuery('(max-height: 719.98px)');
+  const reducedMotion = useReducedMotion();
+  const mapRef = useRef<MapHandle>(null);
+
+  const [sim, dispatch] = useReducer(simReducer, params, initialSimState);
+  const [basemap, setBasemap] = useState<BasemapState>('pending');
+  const [tab, setTab] = useState<ResultTab>('zones');
+  const [recsVisible, setRecsVisible] = useState(true);
+  const [highlight, setHighlight] = useState<string | null>(null);
+  const [snap, setSnap] = useState<SheetSnap>('peek');
+  const [mobileTab, setMobileTab] = useState<MobileTab>('rain');
+  const [legendOpen, setLegendOpen] = useState(false);
+
+  const jury = useJuryScenario(dataset, dispatch, mapRef, {
+    setTab: (next) => {
+      setTab(next);
+      if (next === 'recs') setMobileTab('advice');
+    },
+    setShowRecs: setRecsVisible,
+    setHighlight,
+    onStart: () => setSnap('peek'),
+  });
+
+  const input = useMemo(() => toSimInput(sim), [sim.rain, sim.duration, sim.clog]);
+  const debounced = useDebouncedValue(input, jury.running ? 0 : DEBOUNCE_MS);
+  const result = useMemo(() => run(graph, params, debounced), [graph, params, debounced]);
+  const pending = input !== debounced;
+
+  const selectedEdgeId = sim.selection?.type === 'edge' ? sim.selection.id : null;
+  const selectedZoneId = sim.selection?.type === 'zone' ? sim.selection.id : null;
+  const activeZone = highlight ?? selectedZoneId;
+  const selectedAryk = selectedEdgeId ? graph.arykById.get(selectedEdgeId) : undefined;
+
+  const culprits = useMemo(() => {
+    if (!activeZone) return [];
+    const rec = result.recommendations.find((r) => r.node_id === activeZone);
+    if (!rec) return [];
+    return rec.action === 'clean' ? rec.clean_edges.map((c) => c.edge_id) : rec.overloaded_edges.map((o) => o.edge_id);
+  }, [activeZone, result]);
+
+  const cardOpen = !mobile && Boolean(selectedAryk);
+  const viewportH = typeof window === 'undefined' ? 800 : window.innerHeight;
+  const padding = useMemo<PaddingOptions>(() => {
+    if (mobile) return { top: 64, left: GAP, right: GAP, bottom: snapHeight(snap === 'full' ? 'half' : snap, viewportH) + GAP };
+    const panel = tablet ? PANEL.tablet : PANEL.desktop;
+    const card = tablet ? CARD.tablet : CARD.desktop;
+    return { top: TOPBAR_OFFSET, bottom: GAP, left: panel + 2 * GAP, right: cardOpen ? card + 2 * GAP : GAP };
+  }, [mobile, tablet, cardOpen, snap, viewportH]);
+
+  // --- selection handlers -----------------------------------------------------------
+  const selectEdge = useCallback(
+    (id: string | null) => {
+      dispatch({ type: 'select', selection: id ? { type: 'edge', id } : null });
+      setHighlight(null);
+      if (id && mobile) {
+        setMobileTab('segment');
+        setSnap('half');
+      }
+    },
+    [mobile],
+  );
+
+  const selectZone = useCallback(
+    (zone: Pick<Zone, 'node_id' | 'lon' | 'lat'>) => {
+      dispatch({ type: 'select', selection: { type: 'zone', id: zone.node_id } });
+      setHighlight(null);
+      if (mobile) setSnap('peek');
+      mapRef.current?.flyTo([zone.lon, zone.lat]);
+    },
+    [mobile],
+  );
+
+  const onZoneMarker = useCallback(
+    (id: string) => {
+      const zone = result.zones.find((z) => z.node_id === id);
+      if (zone) selectZone(zone);
+      setTab('zones');
+      if (mobile) setMobileTab('totals');
+    },
+    [result.zones, selectZone, mobile],
+  );
+
+  const onRec = useCallback(
+    (rec: Recommendation) => {
+      const target = recTarget(graph, rec);
+      setHighlight(rec.node_id);
+      if (target.edgeId) {
+        dispatch({ type: 'select', selection: { type: 'edge', id: target.edgeId } });
+        const at = mapRef.current?.edgeMidpoint(target.edgeId);
+        if (at) mapRef.current?.flyTo(at);
+        if (mobile) {
+          setMobileTab('segment');
+          setSnap('half');
+        }
+      } else {
+        const node = graph.nodeById.get(rec.gap_nodes[0] ?? rec.node_id);
+        if (node) mapRef.current?.flyTo([node.lon, node.lat]);
+        if (mobile) setSnap('peek');
+      }
+    },
+    [graph, mobile],
+  );
+
+  const startJury = useCallback(() => {
+    if (!jury.available) {
+      toast(t('jury.unavailable'), 'error');
+      return;
+    }
+    jury.start();
+  }, [jury, toast, t]);
+
+  // --- keyboard: J, and Space / → / Esc during the scenario (DESIGN.md §6) -----------
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || isTypingTarget(e.target)) return;
+      if (jury.running) {
+        if (e.key === ' ') {
+          e.preventDefault();
+          jury.togglePause();
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          jury.next();
+        } else if (e.key === 'Escape') {
+          jury.stop();
+        }
+        return;
+      }
+      if (e.key === 'j' || e.key === 'J' || e.key === 'о' || e.key === 'О') {
+        const el = e.target as HTMLElement | null;
+        if (el?.closest('[role="application"]')) return;
+        startJury();
+      } else if (e.key === 'Escape' && sim.selection) {
+        dispatch({ type: 'select', selection: null });
+        setHighlight(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [jury, startJury, sim.selection]);
+
+  const locked = jury.running;
+  const clogOf = (id: string) => sim.clog[id] ?? graph.arykById.get(id)?.k_clog ?? 0;
+
+  const rainPanel = (
+    <RainPanel
+      rain={sim.rain}
+      duration={sim.duration}
+      presets={params.rain_presets_mm_h}
+      onRain={(value) => dispatch({ type: 'setRain', value })}
+      onDuration={(value) => dispatch({ type: 'setDuration', value })}
+      collapsible={!mobile && shortScreen}
+      disabled={locked}
+      hideTitle={mobile}
+    />
+  );
+  const juryButton = <JuryButton running={jury.running} progress={jury.progress} onStart={startJury} onStop={jury.stop} />;
+  const totals = <TotalsPanel totals={result.totals} zones={result.zones.length} pending={pending} hideTitle={mobile} />;
+  const segmentCard = selectedAryk ? (
+    <SegmentCard
+      aryk={selectedAryk}
+      edge={result.edges[selectedAryk.id]}
+      kClog={clogOf(selectedAryk.id)}
+      onClog={(value) => dispatch({ type: 'setClog', edgeId: selectedAryk.id, value })}
+      onReset={() => dispatch({ type: 'resetClog', edgeId: selectedAryk.id })}
+      onClose={mobile ? undefined : () => selectEdge(null)}
+      disabled={locked}
+      autoFocus={!mobile && !jury.running}
+    />
+  ) : null;
+
+  const tabsProps = {
+    graph,
+    result,
+    tab,
+    onTab: setTab,
+    activeZone,
+    highlightedRec: highlight,
+    onZone: (z: Zone) => selectZone(z),
+    onRec,
+    disabled: locked,
+  };
+
+  const map = (
+    <MapView
+      ref={mapRef}
+      dataset={dataset}
+      result={result}
+      selection={sim.selection}
+      culprits={culprits}
+      padding={padding}
+      mobile={mobile}
+      reducedMotion={reducedMotion}
+      showRecMarkers={recsVisible}
+      activeZone={activeZone}
+      interactive={!locked}
+      onSelectEdge={selectEdge}
+      onSelectZone={onZoneMarker}
+      onBasemapChange={setBasemap}
+    />
+  );
+
+  const caption = jury.running ? (
+    <JuryCaption step={jury.step} total={jury.total} text={jury.caption} paused={jury.paused} onPause={jury.togglePause} onNext={jury.next} onExit={jury.stop} />
+  ) : null;
+
+  if (mobile) {
+    const mobileTabs: { id: MobileTab; label: string }[] = [
+      { id: 'rain', label: t('sheet.tab.rain') },
+      { id: 'totals', label: t('sheet.tab.totals') },
+      { id: 'advice', label: t('sheet.tab.advice') },
+      { id: 'segment', label: t('sheet.tab.segment') },
+    ];
+    return (
+      <div className={`map-page is-mobile ${locked ? 'is-locked' : ''}`}>
+        <TopBar offline={basemap === 'offline'} mock={dataset.isMock} compact />
+        <main className="map-main">
+        {map}
+        <div className="legend-popover-anchor" style={{ bottom: snapHeight(snap === 'full' ? 'half' : snap, viewportH) + GAP }}>
+          <button type="button" className="btn btn-secondary btn-sm" aria-expanded={legendOpen} onClick={() => setLegendOpen((v) => !v)} data-testid="legend-button">
+            <Layers size={16} strokeWidth={1.75} aria-hidden="true" />
+            {t('legend.title')}
+          </button>
+          {legendOpen && (
+            <div className="legend-popover" role="dialog" aria-label={t('legend.title')}>
+              <button type="button" className="btn-icon btn-icon--sm legend-popover__close" aria-label={t('toast.close')} onClick={() => setLegendOpen(false)}>
+                <X size={16} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+              <Legend embedded />
+            </div>
+          )}
+        </div>
+        {caption && <div className="caption-anchor is-mobile" style={{ bottom: snapHeight('peek', viewportH) + GAP }}>{caption}</div>}
+        <BottomSheet
+          snap={snap}
+          onSnap={setSnap}
+          peek={
+            <div className="sheet-peek">
+              {juryButton}
+              <p className="sheet-peek__line num" data-testid="peek-summary">
+                {t('totals.peek', { ponded: fmtNum(result.totals.ponded_m3), zones: result.zones.length })}
+              </p>
+            </div>
+          }
+        >
+          <div className="sheet-tabs" role="tablist" aria-label={t('panel.aria')}>
+            {mobileTabs.map((mt) => (
+              <button
+                key={mt.id}
+                type="button"
+                role="tab"
+                aria-selected={mobileTab === mt.id}
+                className={`sheet-tab ${mobileTab === mt.id ? 'is-active' : ''}`}
+                onClick={() => setMobileTab(mt.id)}
+                data-testid={`sheet-tab-${mt.id}`}
+              >
+                {mt.label}
+              </button>
+            ))}
+          </div>
+          <div className="sheet-content" role="tabpanel">
+            {mobileTab === 'rain' && rainPanel}
+            {mobileTab === 'totals' && (
+              <div className="stack-20">
+                {totals}
+                <ResultTabs {...tabsProps} only="zones" />
+                <Disclaimer />
+              </div>
+            )}
+            {mobileTab === 'advice' && (
+              <div className="stack-20">
+                <ResultTabs {...tabsProps} only="recs" />
+                <div className="stub-rows">
+                  <PhotoStubRow />
+                  <ChatStub variant="row" />
+                </div>
+              </div>
+            )}
+            {mobileTab === 'segment' && (segmentCard ?? <p className="sheet-empty">{t('card.empty')}</p>)}
+          </div>
+        </BottomSheet>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`map-page ${tablet ? 'is-tablet' : ''} ${locked ? 'is-locked' : ''}`}>
+      <TopBar offline={basemap === 'offline'} mock={dataset.isMock} compact={tablet} />
+      <main className="map-main">
+      {map}
+      <aside className="panel" aria-label={t('panel.aria')}>
+        {rainPanel}
+        <div className="panel__jury">{juryButton}</div>
+        {totals}
+        <ResultTabs {...tabsProps} />
+      </aside>
+      {segmentCard && <div className="card-anchor">{segmentCard}</div>}
+      <div className="legend-anchor">
+        <Legend defaultOpen={!tablet} />
+      </div>
+      <div className="chat-anchor">
+        <ChatStub />
+      </div>
+      {caption && <div className="caption-anchor">{caption}</div>}
+      </main>
+    </div>
+  );
+}
