@@ -284,7 +284,7 @@ aryknet-almaty/
 | POST | `/analyze-photo` | 501 `{ "detail": "TODO этап 2: YOLO → k_clog", "stage": 2 }` | 2 |
 | POST | `/chat` | 501 `{ "detail": "TODO этап 2: Claude tool use", "stage": 2 }` | 2 |
 
-`POST /simulate`: `{ "rain_mm_h": 0..200, "duration_min": 1..720, "clog": { "<edge_id>": 0..1 } }`; неизвестный `edge_id`, лишние поля или выход за диапазон — 422. Ошибки — стандартный формат FastAPI `{ "detail": … }`. Авторизации нет: данных пользователей нет, расчёт — чистая функция. Сервер без состояния; граф и параметры читаются один раз при старте.
+`POST /simulate`: `{ "rain_mm_h": 0..200, "duration_min": 1..1440, "clog": { "<edge_id>": 0..1 } }`; неизвестный `edge_id`, лишние поля или выход за диапазон — 422. Ошибки — стандартный формат FastAPI `{ "detail": … }`. Авторизации нет: данных пользователей нет, расчёт — чистая функция. Сервер без состояния; граф и параметры читаются один раз при старте.
 
 Правила: в `main.py` только маршруты и валидация, логика — в `graph_engine.py`. CORS — только `http://localhost:5173`, `http://127.0.0.1:5173`; методы GET/POST; без credentials. Заглушки этапа 2 **не читают тело запроса** и ничего не сохраняют. Сайт этапа 1 backend не вызывает; адрес для этапа 2 — `VITE_API_URL`.
 
@@ -385,5 +385,5 @@ docker compose up --build                            # frontend :5173, backend :
 - Граф хранится в `data/aryk_graph.geojson` (требование брифа), структура — §5.3.
 - Подложка: решение §8 (локальный стиль всегда основной + растр CARTO Dark Matter как улучшение) приоритетнее варианта OpenFreeMap из `DESIGN.md`; рецепт приглушения из `DESIGN.md` применяется к растру (raster-brightness/saturation/contrast).
 - `clean_35`: цель — 0 зон; допустимо ≤ 1 зоны уровня 1 с записью в model_card.
-- Проект пока живёт подпапкой репозитория студии; CI — `.github/workflows/` в корне репозитория с `working-directory: aryknet-almaty`. Вынос в отдельный репозиторий — решение пользователя.
+- Проект пока живёт подпапкой репозитория студии и переносится в отдельный репозиторий (`git subtree split --prefix=aryknet-almaty`, история сохраняется); CI — `aryknet-almaty/.github/workflows/ci.yml`, после выноса это корень репозитория.
 - Поля из `DESIGN.md` (`demo.clogSegmentId` → `scenarios.json`, `q_surface` → `surface_links[].flow_lps`, `Q_ref`) согласуются с контрактом §6.3; источник правды — этот документ.
