@@ -45,7 +45,7 @@ def build_cases() -> list[dict[str, Any]]:
                       "output": ge.run(toy, params, case["input"])})
     if GRAPH_FILE.exists() and SCENARIOS_FILE.exists():
         pilot = ge.load_graph_file(GRAPH_FILE)
-        for sc in _load_json(SCENARIOS_FILE)["scenarios"]:
+        for sc in _load_json(SCENARIOS_FILE):
             inp = {"rain_mm_h": sc["rain_mm_h"], "duration_min": sc["duration_min"], "clog": sc["clog"]}
             cases.append({"id": sc["id"], "graph": "pilot", "input": inp, "output": ge.run(pilot, params, inp)})
     return cases
