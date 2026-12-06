@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -170,3 +174,146 @@ def test_no_secrets_in_code():
     for f in root.glob("*.py"):
         text = f.read_text(encoding="utf-8")
         assert "sk-ant-" not in text
+
+
+# ------------------------------------------------------------------ SEC-02, SEC-08, SEC-09
+
+
+def _chunked(payload: bytes, size: int = 8 * 1024):
+    # A generator body makes httpx send Transfer-Encoding: chunked without Content-Length.
+    for i in range(0, len(payload), size):
+        yield payload[i : i + size]
+
+
+def test_body_limit_counts_chunked_bytes(client):
+    from app.main import MAX_BODY_BYTES
+
+    big = json.dumps({"rain_mm_h": 35, "duration_min": 30,
+                      "clog": {f"edge_{i:06d}": 0.5 for i in range(20000)}}).encode()
+    assert len(big) > 4 * MAX_BODY_BYTES
+    r = client.post("/simulate", content=_chunked(big), headers={"Content-Type": "application/json",
+                                                                 "Origin": ORIGIN})
+    assert r.status_code == 413
+    assert r.json() == {"detail": "request body too large"}
+    assert r.headers["access-control-allow-origin"] == ORIGIN  # the frontend can read the 413
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_body_limit_allows_small_chunked_body(client):
+    body = json.dumps({"rain_mm_h": 35, "duration_min": 30}).encode()
+    r = client.post("/simulate", content=_chunked(body, 7), headers={"Content-Type": "application/json"})
+    assert r.status_code == 200, r.text
+
+
+def test_body_limit_exact_boundary(client):
+    from app.main import MAX_BODY_BYTES
+
+    head = b'{"rain_mm_h": 35, "duration_min": 30, "clog": {}, "pad": "'
+    exact = head + b"x" * (MAX_BODY_BYTES - len(head) - 2) + b'"}'
+    assert len(exact) == MAX_BODY_BYTES
+    # Exactly at the limit the body is read and validated (extra field -> 422), one byte more -> 413.
+    assert client.post("/simulate", content=_chunked(exact), headers={"Content-Type": "application/json"}
+                       ).status_code == 422
+    over = exact[:-2] + b'x"}'
+    assert client.post("/simulate", content=_chunked(over), headers={"Content-Type": "application/json"}
+                       ).status_code == 413
+
+
+def test_body_limit_rejects_bad_content_length(client):
+    r = client.post("/simulate", content=b"{}", headers={"Content-Type": "application/json",
+                                                         "Content-Length": "abc"})
+    assert r.status_code == 413
+
+
+@pytest.mark.parametrize("path", ["/analyze-photo", "/chat"])
+def test_stubs_still_501_with_large_chunked_body(client, path):
+    r = client.post(path, content=_chunked(b"\0" * (300 * 1024)),
+                    headers={"Content-Type": "application/octet-stream"})
+    assert r.status_code == 501
+    assert r.json()["stage"] == 2
+
+
+def test_validation_error_input_is_truncated(client):
+    from app.main import MAX_ECHO_CHARS
+
+    r = client.post("/simulate", json={"rain_mm_h": 35, "duration_min": 30, "pad": "x" * 60_000})
+    assert r.status_code == 422
+    assert len(r.content) < 1024
+    (err,) = r.json()["detail"]
+    assert err["loc"] == ["body", "pad"] and err["type"] == "extra_forbidden"
+    assert err["input"] == "x" * MAX_ECHO_CHARS + "…"
+
+
+def test_validation_error_long_key_and_many_errors_are_capped(client):
+    from app.main import MAX_ERRORS
+
+    clog = {f"k{i}": 5 for i in range(400)}
+    clog["y" * 5000] = 0.5
+    r = client.post("/simulate", json={"rain_mm_h": 35, "duration_min": 30, "clog": clog})
+    assert r.status_code == 422
+    assert len(r.json()["detail"]) == MAX_ERRORS
+    assert len(r.content) < 4096
+
+
+def test_validation_error_short_input_unchanged(client):
+    r = client.post("/simulate", json={"rain_mm_h": 500, "duration_min": 30})
+    (err,) = r.json()["detail"]
+    assert err["loc"] == ["body", "rain_mm_h"] and err["input"] == 500
+
+
+@pytest.mark.parametrize(
+    "body,field",
+    [
+        ({"rain_mm_h": True, "duration_min": 30}, "rain_mm_h"),
+        ({"rain_mm_h": "35", "duration_min": 30}, "rain_mm_h"),
+        ({"rain_mm_h": 35, "duration_min": "30"}, "duration_min"),
+        ({"rain_mm_h": 35, "duration_min": False}, "duration_min"),
+        ({"rain_mm_h": 35, "duration_min": 30, "clog": {"a_n008_n014_R": "0.5"}}, "clog"),
+        ({"rain_mm_h": 35, "duration_min": 30, "clog": {"a_n008_n014_R": True}}, "clog"),
+        ({"rain_mm_h": None, "duration_min": 30}, "rain_mm_h"),
+    ],
+)
+def test_simulate_numbers_are_strict(client, body, field):
+    r = client.post("/simulate", json=body)
+    assert r.status_code == 422, r.text
+    (err,) = r.json()["detail"]
+    assert err["loc"][1] == field
+
+
+def test_simulate_accepts_int_and_float_numbers(client):
+    for body in ({"rain_mm_h": 35, "duration_min": 30, "clog": {"a_n008_n014_R": 1}},
+                 {"rain_mm_h": 35.5, "duration_min": 30.0, "clog": {"a_n008_n014_R": 0.25}}):
+        r = client.post("/simulate", json=body)
+        assert r.status_code == 200, r.text
+        assert r.json()["input"]["rain_mm_h"] == body["rain_mm_h"]
+
+
+@pytest.mark.parametrize("value,expected", [(None, True), ("1", True), ("true", True), (" 0 ", False),
+                                            ("false", False), ("off", False)])
+def test_docs_flag_values(value, expected):
+    from app.main import docs_enabled
+
+    assert docs_enabled(value) is expected
+
+
+def test_docs_flag_rejects_garbage():
+    from app.main import docs_enabled
+
+    with pytest.raises(ValueError):
+        docs_enabled("maybe")
+
+
+def test_docs_served_by_default(client):
+    assert client.get("/openapi.json").status_code == 200
+    assert client.get("/docs").status_code == 200
+
+
+def test_docs_disabled_by_env():
+    # A fresh interpreter: DOCS is read once at import time.
+    code = ("from fastapi.testclient import TestClient; from app.main import app; c = TestClient(app); "
+            "print(c.get('/docs').status_code, c.get('/redoc').status_code, c.get('/openapi.json').status_code, "
+            "c.get('/health').status_code)")
+    env = {**os.environ, "ARYKNET_DOCS": "0"}
+    out = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1], env=env,
+                         capture_output=True, text=True, timeout=60, check=True)
+    assert out.stdout.split() == ["404", "404", "404", "200"]

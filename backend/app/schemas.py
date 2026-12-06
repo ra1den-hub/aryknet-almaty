@@ -14,9 +14,11 @@ RAIN_MAX_MM_H = 200
 DURATION_MIN_MIN = 1
 DURATION_MAX_MIN = 1440
 
-Rain = Annotated[float, Field(ge=0, le=RAIN_MAX_MM_H, allow_inf_nan=False, strict=False)]
-Duration = Annotated[float, Field(ge=DURATION_MIN_MIN, le=DURATION_MAX_MIN, allow_inf_nan=False)]
-Clog = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+# strict=True: JSON numbers only. Integers are still accepted (the frontend may send 35), while
+# booleans and numeric strings ("30", true) are rejected with 422 instead of being coerced (SEC-09).
+Rain = Annotated[float, Field(ge=0, le=RAIN_MAX_MM_H, allow_inf_nan=False, strict=True)]
+Duration = Annotated[float, Field(ge=DURATION_MIN_MIN, le=DURATION_MAX_MIN, allow_inf_nan=False, strict=True)]
+Clog = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False, strict=True)]
 EdgeId = Annotated[str, Field(min_length=1, max_length=64)]
 
 
