@@ -1,8 +1,9 @@
 import { useId, useRef, type KeyboardEvent } from 'react';
 import { ChevronRight, CircleCheck, Construction, BrushCleaning } from 'lucide-react';
 import type { EngineGraph, Recommendation, RunResult, Zone } from '../engine/types';
-import { useI18n } from '../i18n/i18n';
+import { useI18n, type Lang } from '../i18n/i18n';
 import { fmtNum, fmtPct, withUnit } from '../lib/format';
+import { arykStreet, nodeLabel } from '../lib/labels';
 
 export type ResultTab = 'zones' | 'recs';
 
@@ -21,12 +22,16 @@ interface ResultTabsProps {
 }
 
 /** The edge (or node) a recommendation is about, for labels and camera targets. */
-export function recTarget(graph: EngineGraph, rec: Recommendation): { edgeId: string | null; street: string; nodeLabel: string } {
+export function recTarget(
+  graph: EngineGraph,
+  rec: Recommendation,
+  lang: Lang = 'ru',
+): { edgeId: string | null; street: string; nodeLabel: string } {
   const edgeId = rec.action === 'clean' ? (rec.clean_edges[0]?.edge_id ?? null) : (rec.overloaded_edges[0]?.edge_id ?? null);
   const aryk = edgeId ? graph.arykById.get(edgeId) : undefined;
-  const node = graph.nodeById.get(rec.node_id);
-  const gap = rec.gap_nodes[0] ? graph.nodeById.get(rec.gap_nodes[0]) : undefined;
-  return { edgeId: aryk?.id ?? null, street: aryk?.street ?? gap?.label ?? node?.label ?? rec.node_id, nodeLabel: node?.label ?? rec.node_id };
+  const gap = rec.gap_nodes[0];
+  const street = aryk ? arykStreet(graph, aryk.id, lang) : nodeLabel(graph, gap ?? rec.node_id, lang);
+  return { edgeId: aryk?.id ?? null, street, nodeLabel: nodeLabel(graph, rec.node_id, lang) };
 }
 
 export function ResultTabs({ graph, result, tab, onTab, activeZone, highlightedRec, onZone, onRec, only, disabled }: ResultTabsProps) {
@@ -44,12 +49,6 @@ export function ResultTabs({ graph, result, tab, onTab, activeZone, highlightedR
     tabRefs.current[next]?.focus();
   };
 
-  const streetOf = (edgeId: string | null, fallback: string) => {
-    const a = edgeId ? graph.arykById.get(edgeId) : undefined;
-    if (!a) return fallback;
-    return lang === 'kk' ? a.street_kk : a.street;
-  };
-
   const reason = (rec: Recommendation): string => {
     if (rec.action === 'clean') {
       const top = rec.clean_edges[0];
@@ -59,7 +58,7 @@ export function ResultTabs({ graph, result, tab, onTab, activeZone, highlightedR
     const top = rec.overloaded_edges[0];
     if (top) return t('recs.reason.rebuild', { pct: fmtPct(top.load) });
     const gap = rec.gap_nodes[0] ? graph.nodeById.get(rec.gap_nodes[0]) : undefined;
-    if (gap) return t('recs.reason.gap', { label: gap.label });
+    if (gap) return t('recs.reason.gap', { label: nodeLabel(graph, gap.id, lang) });
     return t('recs.reason.rebuildGeneric');
   };
 
@@ -82,7 +81,7 @@ export function ResultTabs({ graph, result, tab, onTab, activeZone, highlightedR
           >
             <span className="row__dot" aria-hidden="true" />
             <span className="row__main">
-              <span className="row__title">{z.label}</span>
+              <span className="row__title">{nodeLabel(graph, z.node_id, lang)}</span>
               <span className="row__sub">
                 {t(z.kind === 'outlet' ? 'zones.kind.outlet' : 'zones.kind.sink', { inflow: fmtNum(z.inflow_lps) })}
               </span>
@@ -104,7 +103,7 @@ export function ResultTabs({ graph, result, tab, onTab, activeZone, highlightedR
         </li>
       )}
       {result.recommendations.map((rec) => {
-        const target = recTarget(graph, rec);
+        const target = recTarget(graph, rec, lang);
         const effect = rec.action === 'clean' ? (rec.clean_edges[0]?.reduces_m3 ?? rec.clean_reduces_m3) : rec.volume_m3;
         return (
           <li key={`${rec.node_id}-${rec.action}`}>
@@ -120,7 +119,7 @@ export function ResultTabs({ graph, result, tab, onTab, activeZone, highlightedR
               </span>
               <span className="row__main">
                 <span className={`tag is-${rec.action}`}>{t(rec.action === 'clean' ? 'recs.clean' : 'recs.rebuild')}</span>
-                <span className="row__title">{streetOf(target.edgeId, target.street)}</span>
+                <span className="row__title">{target.street}</span>
                 <span className="row__sub">
                   {reason(rec)} · {t('recs.at', { label: target.nodeLabel })}
                 </span>

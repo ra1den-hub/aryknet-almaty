@@ -17,6 +17,8 @@ export interface NodeProps {
   elev_m: number;
   order: number;
   label: string;
+  /** Kazakh label (optional, UI only). */
+  label_kk?: string;
   streets: string[];
   catchment_m2: number;
   is_outlet: boolean;
@@ -48,6 +50,8 @@ export interface StreetProps {
   a: string;
   b: string;
   name: string;
+  /** Kazakh name (optional, UI only). */
+  name_kk?: string;
   highway: string;
   length_m: number;
 }

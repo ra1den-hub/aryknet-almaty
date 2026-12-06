@@ -4,11 +4,12 @@
  * up front with the engine, so the script does not depend on React render timing.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject } from 'react';
-import type { Dataset } from '../data/types';
+import type { Dataset, Scenario } from '../data/types';
 import { run } from '../engine/graphEngine';
 import type { LonLat } from '../engine/types';
 import { useI18n } from '../i18n/i18n';
 import { fmtNum } from '../lib/format';
+import { arykStreet, nodeLabel } from '../lib/labels';
 import type { MapHandle } from '../map/MapView';
 import type { SimAction } from './simState';
 
@@ -33,7 +34,7 @@ interface Plan {
   clog: Record<string, number>;
   edgeId: string;
   street: string;
-  zone: { nodeId: string; label: string; volume: number; at: LonLat } | null;
+  zone: { nodeId: string; label: string; kind: 'sink' | 'outlet'; volume: number; at: LonLat } | null;
   path: LonLat[];
 }
 
@@ -51,22 +52,25 @@ export interface JuryState {
   next: () => void;
 }
 
-function pickClog(dataset: Dataset): Record<string, number> {
+function pickScenario(dataset: Dataset): Scenario | undefined {
   const preferred = dataset.scenarios.find((s) => s.id === 'clog_south_35');
-  const any = preferred && Object.keys(preferred.clog).length > 0 ? preferred : dataset.scenarios.find((s) => Object.keys(s.clog).length > 0);
-  return any ? { ...any.clog } : {};
+  return preferred && Object.keys(preferred.clog).length > 0 ? preferred : dataset.scenarios.find((s) => Object.keys(s.clog).length > 0);
 }
 
 function buildPlan(dataset: Dataset, lang: 'ru' | 'kk'): Plan | null {
   const { graph, params } = dataset;
-  const clog = pickClog(dataset);
-  const edgeId = Object.keys(clog).sort()[0];
+  const scenario = pickScenario(dataset);
+  const clog = scenario ? { ...scenario.clog } : {};
+  const focusEdge = scenario?.focus?.edge_id;
+  const edgeId = focusEdge && focusEdge in clog ? focusEdge : Object.keys(clog).sort()[0];
   const aryk = edgeId ? graph.arykById.get(edgeId) : undefined;
   if (!edgeId || !aryk) return null;
   const clean = run(graph, params, { rain_mm_h: JURY_RAIN, duration_min: JURY_DURATION, clog: {} });
   const clogged = run(graph, params, { rain_mm_h: JURY_RAIN, duration_min: JURY_DURATION, clog });
   const cleanZones = new Set(clean.zones.map((z) => z.node_id));
-  const z = clogged.zones.find((x) => !cleanZones.has(x.node_id)) ?? clogged.zones[0];
+  const focusZone = scenario?.focus?.zone_node_id;
+  const z =
+    clogged.zones.find((x) => x.node_id === focusZone) ?? clogged.zones.find((x) => !cleanZones.has(x.node_id)) ?? clogged.zones[0];
 
   // Follow surface water from the clogged aryk's start node downhill.
   const next = new Map(clogged.surface_links.map((l) => [l.from, l.to]));
@@ -83,8 +87,8 @@ function buildPlan(dataset: Dataset, lang: 'ru' | 'kk'): Plan | null {
   return {
     clog,
     edgeId,
-    street: lang === 'kk' ? aryk.street_kk : aryk.street,
-    zone: z ? { nodeId: z.node_id, label: z.label, volume: z.volume_m3, at: [z.lon, z.lat] } : null,
+    street: arykStreet(graph, aryk.id, lang),
+    zone: z ? { nodeId: z.node_id, label: nodeLabel(graph, z.node_id, lang), kind: z.kind, volume: z.volume_m3, at: [z.lon, z.lat] } : null,
     path,
   };
 }
@@ -166,7 +170,7 @@ export function useJuryScenario(dataset: Dataset, dispatch: Dispatch<SimAction>,
           u.setHighlight(plan.zone.nodeId);
           dispatch({ type: 'select', selection: { type: 'zone', id: plan.zone.nodeId } });
           map?.flyTo(plan.zone.at, { zoom: 16, pitch: 35, duration: 1200 });
-          return t('jury.s6', { volume: fmtNum(plan.zone.volume), label: plan.zone.label });
+          return t(plan.zone.kind === 'outlet' ? 'jury.s6.outlet' : 'jury.s6', { volume: fmtNum(plan.zone.volume), label: plan.zone.label });
         case 6:
           u.setTab('recs');
           u.setShowRecs(true);

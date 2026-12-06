@@ -16,7 +16,7 @@ function interpolate(template: string, vars?: Vars): string {
 
 /** Translate outside React (tests, non-component code). Missing kk keys fall back to ru. */
 export function translate(lang: Lang, key: MessageKey, vars?: Vars): string {
-  return interpolate(packs[lang][key] ?? ru[key], vars);
+  return interpolate(packs[lang][key] ?? ru[key] ?? key, vars);
 }
 
 interface I18nValue {

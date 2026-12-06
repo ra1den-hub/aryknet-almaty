@@ -8,6 +8,8 @@ export interface Scenario {
   rain_mm_h: number;
   duration_min: number;
   clog: Record<string, number>;
+  /** Optional camera hints for the jury walkthrough (Miku's scenarios.json). */
+  focus?: { edge_id?: string; zone_node_id?: string };
 }
 
 export interface BackgroundProps {

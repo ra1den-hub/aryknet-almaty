@@ -68,6 +68,7 @@ function parseNode(props: Json, geometry: unknown): EngineNode {
     elev_m: req(props, 'elev_m', isNum, where),
     order: req(props, 'order', isNum, where),
     label: req(props, 'label', isStr, where),
+    ...(isStr(props.label_kk) ? { label_kk: props.label_kk } : {}),
     streets: req(props, 'streets', isStrArr, where),
     catchment_m2: req(props, 'catchment_m2', isNum, where),
     is_outlet: req(props, 'is_outlet', isBool, where),
@@ -108,6 +109,7 @@ function parseStreet(props: Json, geometry: unknown): EngineStreet {
     a: req(props, 'a', isStr, where),
     b: req(props, 'b', isStr, where),
     name: req(props, 'name', isStr, where),
+    ...(isStr(props.name_kk) ? { name_kk: props.name_kk } : {}),
     highway: req(props, 'highway', isStr, where),
     length_m: req(props, 'length_m', isNum, where),
   };
