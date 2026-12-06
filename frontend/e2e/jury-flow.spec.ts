@@ -1,0 +1,109 @@
+/** architecture.md §12: the jury path by hand, with the numbers fixed in §6.4 / model_card. */
+import { expect, test } from '@playwright/test';
+import { expectPonded, openMap, settledTotals, watchConsole, zonesCount } from './helpers';
+
+const CLOGGED_EDGE = 'a_n008_n014_R';
+
+test('jury path: 10 -> 35 -> clog -> zone -> "Почистить" -> 60 -> stage 2 stubs', async ({ page }) => {
+  const watch = watchConsole(page);
+  await openMap(page);
+
+  // 10 mm/h: clean network, no zones
+  await page.getByTestId('rain-preset-10').click();
+  await expect(page.getByTestId('rain-preset-10')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('tab-zones')).toHaveText(/Зоны \(0\)/);
+  await expect(page.getByText('При таком ливне подтоплений нет')).toBeVisible();
+  await expectPonded(page, 0, 0.5);
+
+  // 35 mm/h: still none
+  await page.getByTestId('rain-preset-35').click();
+  await expect(page.getByTestId('rain-slider')).toHaveValue('35');
+  await expect(page.getByTestId('tab-zones')).toHaveText(/Зоны \(0\)/);
+  await expectPonded(page, 0, 0.5);
+  await expect(page.getByTestId('zone-marker')).toHaveCount(0);
+
+  // clog upstream: one zone, 60 m3, an orange-road flow appears, marker with volume on the map
+  await page.getByTestId('scenario-clog_south_35').click();
+  await expect(page.getByTestId('scenario-clog_south_35')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('tab-zones')).toHaveText(/Зоны \(1\)/);
+  await expectPonded(page, 60, 1);
+  await expect(page.getByTestId('clog-marker')).toHaveCount(1);
+  await expect(page.getByTestId('zone-marker')).toHaveCount(1);
+  await expect(page.getByTestId('zone-marker')).toContainText('60');
+
+  // click the zone in the list: it becomes the active row
+  const row = page.getByTestId('zone-row');
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('60');
+  await row.click();
+  await expect(row).toHaveClass(/is-active/);
+
+  // recommendations: "Почистить" pointing at the clogged edge
+  await page.getByTestId('tab-recs').click();
+  await expect(page.getByTestId('tab-recs')).toHaveText(/Рекомендации \(1\)/);
+  const rec = page.getByTestId('rec-row-clean');
+  await expect(rec).toBeVisible();
+  await expect(rec).toContainText('Почистить');
+  await expect(page.getByTestId('rec-row-rebuild')).toHaveCount(0);
+  await rec.click();
+  await expect(rec).toHaveClass(/is-active/);
+  const card = page.getByTestId('segment-card');
+  await expect(card).toBeVisible();
+  await expect(card).toContainText(CLOGGED_EDGE);
+  await expect(card).toContainText('0,90');
+  await expect(page.getByTestId('card-status')).toContainText('Перегруз');
+
+  // 60 mm/h on a clean network: 3 zones, ~2231 m3, only "Перестроить"
+  await page.getByTestId('scenario-reset').click();
+  await page.getByTestId('rain-preset-60').click();
+  await expect(page.getByTestId('tab-zones')).toHaveText(/Зоны \(3\)/);
+  await expectPonded(page, 2231, 2);
+  await page.getByTestId('tab-recs').click();
+  await expect(page.getByTestId('rec-row-clean')).toHaveCount(0);
+  expect(await page.getByTestId('rec-row-rebuild').count()).toBeGreaterThanOrEqual(1);
+  await expect(page.getByTestId('rec-row-rebuild').first()).toContainText('Перестроить');
+  expect(await zonesCount(page)).toBe(3);
+
+  // stage 2 stubs: visible, marked "скоро", inert on the network
+  const requests: string[] = [];
+  page.on('request', (r) => requests.push(r.url()));
+  for (const id of ['stub-photo', 'stub-chat']) {
+    const stub = page.getByTestId(id);
+    await expect(stub).toBeVisible();
+    await expect(stub).toHaveAttribute('aria-disabled', 'true');
+    await expect(stub).toContainText(/скоро/i);
+    await stub.click({ force: true });
+    await expect(page.locator('.toasts')).toContainText('этапе 2');
+  }
+  expect(requests, 'stubs must not touch the network').toEqual([]);
+
+  expect(watch.errors).toEqual([]);
+});
+
+test('jury button: the scripted scenario starts, shows steps and can be stopped', async ({ page }) => {
+  const watch = watchConsole(page);
+  await openMap(page);
+  await page.getByTestId('jury-button').click();
+  const caption = page.getByTestId('jury-caption');
+  await expect(caption).toBeVisible();
+  await expect(caption).toContainText(/1\s*\/\s*8/);
+  await expect(caption).toContainText('35 мм/ч');
+  // inputs are locked while the scenario runs
+  await expect(page.getByTestId('rain-preset-10')).toBeDisabled();
+  // skip to the "zone" step: 60 m3 is announced
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
+  await expect(caption).toContainText(/6\s*\/\s*8/);
+  await expect(caption).toContainText('60 м³');
+  await expectPonded(page, 60, 1);
+  await page.keyboard.press('Escape');
+  await expect(caption).toHaveCount(0);
+  await expect(page.getByTestId('rain-preset-10')).toBeEnabled();
+  expect(watch.errors).toEqual([]);
+});
+
+test('totals at 35 mm/h clean network are stable and balanced on load', async ({ page }) => {
+  await openMap(page);
+  const t = await settledTotals(page);
+  expect(t.ponded).toBe(0);
+  expect(Math.abs(t.runoff - t.collector - t.ponded)).toBeLessThanOrEqual(1);
+});
