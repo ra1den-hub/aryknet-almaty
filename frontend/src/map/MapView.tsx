@@ -8,8 +8,9 @@ import type { LonLat, RunResult } from '../engine/types';
 import { useI18n } from '../i18n/i18n';
 import { fmtNum, fmtPct, withUnit } from '../lib/format';
 import { growBBox, midpoint } from '../lib/geo';
+import { arykStreet, nodeLabel } from '../lib/labels';
 import type { Selection } from '../state/simState';
-import { watchBasemap, type BasemapState } from './basemap';
+import { isBasemapError, watchBasemap, type BasemapState } from './basemap';
 import { HtmlMarker } from './HtmlMarker';
 import { readMapTokens } from './mapTokens';
 import { ParticleOverlay } from './particles';
@@ -18,7 +19,8 @@ import { buildStyle, CHEVRON_IMAGE, chevronImage, LAYER, SRC } from './style';
 
 const MIN_ZOOM = 12.5;
 const MAX_ZOOM = 18;
-const MAX_BOUNDS_MARGIN_M = 1000;
+// Wide enough for a fit with large overlay padding (legend, sheet) without maxBounds clamping it.
+const MAX_BOUNDS_MARGIN_M = 2000;
 const LABEL_MIN_ZOOM = 13.5;
 const PULSE_MAX = 8;
 const FLY = { zoom: 16.5, duration: 1400 } as const;
@@ -54,6 +56,12 @@ interface MapViewProps {
   onBasemapChange: (state: BasemapState) => void;
 }
 
+/** OSM (+ elevation source) attribution from the graph's meta; the optional raster brings its own. */
+function dataAttribution(graph: Dataset['graph']): string {
+  const fromMeta = graph.meta.attribution;
+  return typeof fromMeta === 'string' && fromMeta.trim() ? fromMeta : '© OpenStreetMap contributors';
+}
+
 const zoneDiameter = (v: number) => Math.min(128, Math.max(28, 28 + 4.4 * Math.sqrt(v)));
 
 export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(props, ref) {
@@ -81,12 +89,14 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
   resultRef.current = result;
   const paddingRef = useRef(padding);
   paddingRef.current = padding;
+  const mobileRef = useRef(mobile);
+  mobileRef.current = mobile;
   const handlers = useRef({ onSelectEdge, onSelectZone, onBasemapChange, interactive });
   handlers.current = { onSelectEdge, onSelectZone, onBasemapChange, interactive };
 
   const { graph, bbox, background } = dataset;
   const tokens = useMemo(() => readMapTokens(), []);
-  const labels = useMemo(() => pickStreetLabels(graph), [graph]);
+  const labels = useMemo(() => pickStreetLabels(graph, lang), [graph, lang]);
 
   // --- map lifecycle -------------------------------------------------------
   useEffect(() => {
@@ -102,16 +112,35 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
       maxBounds: growBBox(bbox, MAX_BOUNDS_MARGIN_M) as LngLatBoundsLike,
       dragRotate: false,
       pitchWithRotate: false,
-      attributionControl: { compact: true, customAttribution: '© OpenStreetMap contributors' },
+      attributionControl: { compact: true, customAttribution: dataAttribution(graph) },
       keyboard: true,
     });
     instance.touchZoomRotate.disableRotation();
     instance.addControl(new ScaleControl({ unit: 'metric', maxWidth: 96 }), 'bottom-right');
+    // Registered before 'load' so MapLibre does not log expected basemap tile failures
+    // (offline mode is handled by watchBasemap). Any other error is still reported.
+    instance.on('error', (e: object) => {
+      if (!isBasemapError(e)) console.error((e as { error?: unknown }).error ?? e);
+    });
 
     let stopBasemap: (() => void) | null = null;
-    instance.on('load', () => {
+    // The reduced-motion chevron layer asks for its icon before 'load'; supply it on demand.
+    instance.setMissingStyleImageResolver((id) => {
+      if (id !== CHEVRON_IMAGE || instance.hasImage(id)) return;
       const image = chevronImage();
-      if (image && !instance.hasImage(CHEVRON_IMAGE)) instance.addImage(CHEVRON_IMAGE, image, { sdf: true, pixelRatio: 2 });
+      if (image) instance.addImage(id, image, { sdf: true, pixelRatio: 2 });
+    });
+    instance.on('load', () => {
+      // Overlays (legend, sheet) are measured after the map was created: fit again with the
+      // padding as it is now, without animation.
+      instance.fitBounds(bbox as LngLatBoundsLike, { padding: paddingRef.current, duration: 0 });
+      // Phones: the compact attribution starts expanded and covers the legend button. Collapse it
+      // the way MapLibre does after the first drag; the (i) button still expands it.
+      if (mobileRef.current) {
+        const attrib = container.querySelector<HTMLDetailsElement>('details.maplibregl-ctrl-attrib');
+        attrib?.removeAttribute('open');
+        attrib?.classList.remove('maplibregl-compact-show');
+      }
       stopBasemap = watchBasemap(instance, (s) => handlers.current.onBasemapChange(s));
       setZoom(instance.getZoom());
       setMap(instance);
@@ -250,16 +279,13 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
       const key = `${rec.action}:${edgeId ?? gapNode?.id ?? rec.node_id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      if (aryk) out.push({ key, action: rec.action, at: midpoint(aryk.coords), street: aryk.street, edgeId: aryk.id });
-      else if (gapNode) out.push({ key, action: rec.action, at: [gapNode.lon, gapNode.lat], street: gapNode.label, edgeId: null });
+      if (aryk) out.push({ key, action: rec.action, at: midpoint(aryk.coords), street: arykStreet(graph, aryk.id, lang), edgeId: aryk.id });
+      else if (gapNode) out.push({ key, action: rec.action, at: [gapNode.lon, gapNode.lat], street: nodeLabel(graph, gapNode.id, lang), edgeId: null });
     }
     return out;
-  }, [showRecMarkers, result, graph]);
+  }, [showRecMarkers, result, graph, lang]);
 
-  const streetName = (id: string) => {
-    const a = graph.arykById.get(id);
-    return a ? (lang === 'kk' ? a.street_kk : a.street) : id;
-  };
+  const streetName = (id: string) => arykStreet(graph, id, lang);
 
   return (
     <div className="map-root" data-testid="map">
@@ -311,7 +337,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
                   type="button"
                   className={`marker-zone ${activeZone === z.node_id ? 'is-active' : ''} ${i < PULSE_MAX ? 'is-pulsing' : ''}`}
                   style={{ ['--d' as string]: `${d}px`, ['--delay' as string]: `${i * 350}ms` }}
-                  aria-label={t('zones.marker', { label: z.label, volume: fmtNum(z.volume_m3) })}
+                  aria-label={t('zones.marker', { label: nodeLabel(graph, z.node_id, lang), volume: fmtNum(z.volume_m3) })}
                   data-testid="zone-marker"
                   onClick={() => interactive && onSelectZone(z.node_id)}
                 >

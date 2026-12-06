@@ -1,6 +1,7 @@
 /**
  * Local MapLibre style (architecture §8, DESIGN.md §4): needs no network, sprites or glyphs.
- * The CARTO raster is the only remote source and sits *under* everything as an enhancement.
+ * The optional raster (CARTO Dark Matter or any XYZ set) is the only remote source and sits
+ * *under* everything as an enhancement.
  */
 import type {
   ExpressionSpecification,
@@ -12,10 +13,25 @@ import type { BackgroundCollection, BBox } from '../data/types';
 import type { EngineGraph } from '../engine/types';
 import { LOAD_STOPS, loadStopColors, type MapTokens } from './mapTokens';
 
-/** Set to false to switch the online basemap off entirely (CARTO terms, risk §13). */
-export const BASEMAP_ENABLED = true;
+/**
+ * Optional online raster under the local style. CARTO's keyless `basemaps.cartocdn.com` now
+ * answers every tile with an "API KEY REQUIRED" watermark (checked 2026-12-06), so the raster is
+ * opt-in at build time: VITE_BASEMAP_TILES = comma-separated XYZ URL templates,
+ * VITE_BASEMAP_ATTRIBUTION = its attribution (HTML). Public values only: they end up in the bundle.
+ * Without them the local schema is the whole basemap (no requests, no "offline" badge).
+ */
+const BASEMAP_TILES = (import.meta.env.VITE_BASEMAP_TILES ?? '')
+  .split(',')
+  .map((url) => url.trim())
+  .filter((url) => url.startsWith('https://'));
+const BASEMAP_ATTRIBUTION =
+  import.meta.env.VITE_BASEMAP_ATTRIBUTION ??
+  '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions">CARTO</a>';
+export const BASEMAP_ENABLED = BASEMAP_TILES.length > 0;
+
+/** SSR-safe `navigator.onLine === false`. */
+export const browserOffline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false;
 export const BASEMAP_TIMEOUT_MS = 3000;
-const CARTO_TILES = ['a', 'b', 'c', 'd'].map((s) => `https://${s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png`);
 
 export const SRC = {
   carto: 'carto',
@@ -190,6 +206,8 @@ export function buildStyle({ graph, background, bbox, tokens: t, reducedMotion }
       id: LAYER.carto,
       type: 'raster',
       source: SRC.carto,
+      // Known offline at start: do not request a single tile (watchBasemap shows it on `online`).
+      layout: { visibility: browserOffline() ? 'none' : 'visible' },
       // DESIGN.md §4.6 raster recipe: nothing on the basemap brighter than the water.
       paint: { 'raster-opacity': 0.55, 'raster-saturation': -0.6, 'raster-brightness-max': 0.7, 'raster-contrast': 0.1 },
     });
@@ -338,10 +356,10 @@ export function buildStyle({ graph, background, bbox, tokens: t, reducedMotion }
         ? {
             [SRC.carto]: {
               type: 'raster',
-              tiles: CARTO_TILES,
+              tiles: BASEMAP_TILES,
               tileSize: 256,
               maxzoom: 20,
-              attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions">CARTO</a>',
+              attribution: BASEMAP_ATTRIBUTION,
             },
           }
         : {}),

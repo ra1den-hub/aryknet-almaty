@@ -7,6 +7,7 @@ import { run } from '../engine/graphEngine';
 import type { Recommendation, Zone } from '../engine/types';
 import { useI18n } from '../i18n/i18n';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useElementHeight } from '../hooks/useElementHeight';
 import { useIsMobile, useMediaQuery, useReducedMotion } from '../hooks/useMediaQuery';
 import { fmtNum } from '../lib/format';
 import { MapView, type MapHandle } from '../map/MapView';
@@ -18,6 +19,7 @@ import { JuryButton } from '../components/JuryButton';
 import { JuryCaption } from '../components/JuryCaption';
 import { Disclaimer, Legend } from '../components/Legend';
 import { RainPanel } from '../components/RainPanel';
+import { ScenarioChips } from '../components/ScenarioChips';
 import { ResultTabs, recTarget, type ResultTab } from '../components/ResultTabs';
 import { SegmentCard } from '../components/SegmentCard';
 import { ChatStub, PhotoStubRow } from '../components/StageTwoStubs';
@@ -87,7 +89,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 function MapScreen({ dataset }: { dataset: Dataset }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const toast = useToast();
   const { graph, params } = dataset;
   const mobile = useIsMobile();
@@ -104,6 +106,8 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
   const [snap, setSnap] = useState<SheetSnap>('peek');
   const [mobileTab, setMobileTab] = useState<MobileTab>('rain');
   const [legendOpen, setLegendOpen] = useState(false);
+  const [legendAnchor, setLegendAnchor] = useState<HTMLDivElement | null>(null);
+  const legendHeight = useElementHeight(legendAnchor);
 
   const jury = useJuryScenario(dataset, dispatch, mapRef, {
     setTab: (next) => {
@@ -138,8 +142,10 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
     if (mobile) return { top: 64, left: GAP, right: GAP, bottom: snapHeight(snap === 'full' ? 'half' : snap, viewportH) + GAP };
     const panel = tablet ? PANEL.tablet : PANEL.desktop;
     const card = tablet ? CARD.tablet : CARD.desktop;
-    return { top: TOPBAR_OFFSET, bottom: GAP, left: panel + 2 * GAP, right: cardOpen ? card + 2 * GAP : GAP };
-  }, [mobile, tablet, cardOpen, snap, viewportH]);
+    // The floating legend sits over the map's bottom edge: keep the network above it.
+    const bottom = legendHeight > 0 ? legendHeight + 2 * GAP : GAP;
+    return { top: TOPBAR_OFFSET, bottom, left: panel + 2 * GAP, right: cardOpen ? card + 2 * GAP : GAP };
+  }, [mobile, tablet, cardOpen, snap, viewportH, legendHeight]);
 
   // --- selection handlers -----------------------------------------------------------
   const selectEdge = useCallback(
@@ -176,7 +182,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
 
   const onRec = useCallback(
     (rec: Recommendation) => {
-      const target = recTarget(graph, rec);
+      const target = recTarget(graph, rec, lang);
       setHighlight(rec.node_id);
       if (target.edgeId) {
         dispatch({ type: 'select', selection: { type: 'edge', id: target.edgeId } });
@@ -192,7 +198,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
         if (mobile) setSnap('peek');
       }
     },
-    [graph, mobile],
+    [graph, mobile, lang],
   );
 
   const startJury = useCallback(() => {
@@ -245,6 +251,21 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       collapsible={!mobile && shortScreen}
       disabled={locked}
       hideTitle={mobile}
+    />
+  );
+  const scenarioChips = (
+    <ScenarioChips
+      scenarios={dataset.scenarios}
+      activeId={sim.scenarioId}
+      hasClogs={Object.values(sim.clog).some((k) => k > 0)}
+      onApply={(scenario) => {
+        dispatch({ type: 'applyScenario', scenario });
+        const edge = scenario.focus?.edge_id ?? Object.keys(scenario.clog)[0];
+        const at = edge ? mapRef.current?.edgeMidpoint(edge) : null;
+        if (at) mapRef.current?.flyTo(at, { zoom: 15.5 });
+      }}
+      onReset={() => dispatch({ type: 'resetAllClogs' })}
+      disabled={locked}
     />
   );
   const juryButton = <JuryButton running={jury.running} progress={jury.progress} onStart={startJury} onStop={jury.stop} />;
@@ -352,7 +373,12 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
             ))}
           </div>
           <div className="sheet-content" role="tabpanel">
-            {mobileTab === 'rain' && rainPanel}
+            {mobileTab === 'rain' && (
+              <div className="stack-20">
+                {rainPanel}
+                {scenarioChips}
+              </div>
+            )}
             {mobileTab === 'totals' && (
               <div className="stack-20">
                 {totals}
@@ -384,12 +410,13 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       {map}
       <aside className="panel" aria-label={t('panel.aria')}>
         {rainPanel}
+        {scenarioChips}
         <div className="panel__jury">{juryButton}</div>
         {totals}
         <ResultTabs {...tabsProps} />
       </aside>
       {segmentCard && <div className="card-anchor">{segmentCard}</div>}
-      <div className="legend-anchor">
+      <div className="legend-anchor" ref={setLegendAnchor}>
         <Legend defaultOpen={!tablet} />
       </div>
       <div className="chat-anchor">

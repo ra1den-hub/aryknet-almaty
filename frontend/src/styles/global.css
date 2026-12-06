@@ -386,6 +386,45 @@
     color: var(--water);
   }
 
+  .chips {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    gap: var(--s-2);
+    margin-block-start: calc(-1 * var(--s-2));
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-block-size: 32px;
+    padding: var(--s-1) var(--s-3);
+    border: 1px solid var(--line-control);
+    border-radius: var(--r-2);
+    background: transparent;
+    color: var(--text-1);
+    font-size: var(--fs-micro);
+    font-weight: var(--fw-medium);
+    transition: background-color var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+  }
+  .chip:hover:not(:disabled) {
+    background: var(--bg-2);
+  }
+  .chip.is-active {
+    border-color: var(--water);
+    background: var(--water-a12);
+    color: var(--water);
+  }
+  .chip:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  @media (pointer: coarse) {
+    .chip {
+      min-block-size: var(--h-touch);
+    }
+  }
+
   /* segmented radio groups (DESIGN.md §5.2) */
   .segmented {
     display: grid;
@@ -586,21 +625,25 @@
     color: var(--flood-text);
   }
   .tile__delta {
+    /* A badge on the tile's top edge: never covers the label, whatever its length (kk). */
     position: absolute;
-    inset-block-start: 6px;
-    inset-inline-end: 6px;
-    padding: 0 4px;
+    inset-block-start: 0;
+    inset-inline-end: var(--s-2);
+    translate: 0 -50%;
+    padding: 0 var(--s-1);
+    box-shadow: 0 0 0 2px var(--bg-1);
     border-radius: var(--r-1);
     font-size: var(--fs-micro);
     font-weight: var(--fw-semibold);
     animation: fade-in var(--t-base) var(--ease-out);
   }
   .tile__delta.is-up {
-    background: var(--flood-a16);
+    /* tint over an opaque base: the badge straddles the tile edge */
+    background: linear-gradient(var(--flood-a16) 0 0), var(--bg-2);
     color: var(--flood-text);
   }
   .tile__delta.is-down {
-    background: var(--water-a12);
+    background: linear-gradient(var(--water-a12) 0 0), var(--bg-2);
     color: var(--water);
   }
   .balance {
@@ -1011,10 +1054,18 @@
     transform: none;
   }
   .legend__items {
-    display: flex;
-    flex-direction: column;
-    gap: var(--s-2);
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--s-2) var(--s-4);
     list-style: none;
+  }
+  @media (min-width: 1024px) {
+    .legend:not(.legend--embedded) .legend__items {
+      grid-template-columns: 1fr 1fr;
+    }
+    .legend:not(.legend--embedded) .legend__markers {
+      grid-column: 1 / -1;
+    }
   }
   .legend__items li {
     display: flex;
@@ -1293,7 +1344,9 @@
   .map-page {
     position: fixed;
     inset: 0;
-    overflow: hidden;
+    /* clip, not hidden: a hidden box is still a scroll container, and focus / scrollIntoView on
+       a control of the translated bottom sheet would scroll the whole screen out of place. */
+    overflow: clip;
     background: var(--bg-0);
   }
   .map-page.is-tablet {

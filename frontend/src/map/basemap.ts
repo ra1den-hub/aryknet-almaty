@@ -5,13 +5,17 @@
  * re-enables the raster without touching the graph layers.
  */
 import type { Map as MapLibreMap, MapSourceDataEvent } from 'maplibre-gl';
-import { BASEMAP_ENABLED, BASEMAP_TIMEOUT_MS, BG_STREET_OPACITY, LAYER, SRC } from './style';
+import { BASEMAP_ENABLED, BASEMAP_TIMEOUT_MS, BG_STREET_OPACITY, LAYER, SRC, browserOffline } from './style';
 
-export type BasemapState = 'pending' | 'online' | 'offline';
+/** `local`: no raster configured, the local schema is the basemap by design (no badge). */
+export type BasemapState = 'pending' | 'online' | 'offline' | 'local';
+
+/** MapLibre attaches `sourceId` to tile errors; the public event type does not declare it. */
+export const isBasemapError = (e: object): boolean => (e as { sourceId?: unknown }).sourceId === SRC.carto;
 
 export function watchBasemap(map: MapLibreMap, onChange: (state: BasemapState) => void): () => void {
   if (!BASEMAP_ENABLED) {
-    onChange('offline');
+    onChange('local');
     return () => undefined;
   }
   let state: BasemapState = 'pending';
@@ -41,9 +45,7 @@ export function watchBasemap(map: MapLibreMap, onChange: (state: BasemapState) =
     }
   };
   const onError = (e: object) => {
-    // MapLibre attaches `sourceId` to tile errors; the public type does not declare it.
-    const sourceId = (e as { sourceId?: unknown }).sourceId;
-    if (sourceId === SRC.carto && state !== 'online') apply('offline');
+    if (isBasemapError(e) && state !== 'online') apply('offline');
   };
   const goOffline = () => apply('offline');
   const goOnline = () => {
@@ -58,7 +60,7 @@ export function watchBasemap(map: MapLibreMap, onChange: (state: BasemapState) =
   map.on('error', onError);
   window.addEventListener('offline', goOffline);
   window.addEventListener('online', goOnline);
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) apply('offline');
+  if (browserOffline()) apply('offline');
   else arm();
 
   return () => {
