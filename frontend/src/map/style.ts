@@ -9,7 +9,7 @@ import type {
   StyleSpecification,
 } from 'maplibre-gl';
 import type { Feature, FeatureCollection, LineString, Polygon } from 'geojson';
-import type { BackgroundCollection, BBox } from '../data/types';
+import type { BackgroundCollection, BBox, BuildingCollection } from '../data/types';
 import type { EngineGraph } from '../engine/types';
 import { LOAD_STOPS, loadStopColors, type MapTokens } from './mapTokens';
 
@@ -39,11 +39,16 @@ export const SRC = {
   mask: 'mask',
   frame: 'frame',
   streets: 'graph-streets',
+  /** surface links with street_id = null: straight node-to-node lines, rebuilt per result */
+  directWater: 'surface-direct',
+  buildings: 'buildings',
   aryks: 'graph-aryks',
 } as const;
 
 export const LAYER = {
   carto: 'carto-raster',
+  buildings: 'buildings-fill',
+  buildingsOutline: 'buildings-outline',
   bgMinor: 'bg-street-minor',
   bgMajor: 'bg-street-major',
   river: 'bg-river',
@@ -51,6 +56,7 @@ export const LAYER = {
   frame: 'area-frame',
   frameCorners: 'area-frame-corners',
   roadWater: 'road-water',
+  roadWaterDirect: 'road-water-direct',
   glow: 'aryk-glow',
   culprit: 'aryk-culprit',
   selected: 'aryk-selected',
@@ -163,6 +169,8 @@ function frameCollection(ring: Ring): FeatureCollection<LineString> {
   };
 }
 
+export const EMPTY_LINES: FeatureCollection<LineString> = { type: 'FeatureCollection', features: [] };
+
 function graphStreets(graph: EngineGraph): FeatureCollection<LineString> {
   return {
     type: 'FeatureCollection',
@@ -190,12 +198,27 @@ const isMajor: ExpressionSpecification = ['in', ['get', 'highway'], ['literal', 
 export interface StyleOptions {
   graph: EngineGraph;
   background: BackgroundCollection;
+  buildings: BuildingCollection | null;
   bbox: BBox;
   tokens: MapTokens;
   reducedMotion: boolean;
 }
 
-export function buildStyle({ graph, background, bbox, tokens: t, reducedMotion }: StyleOptions): StyleSpecification {
+/** Orange road water (DESIGN.md §4.2): width and opacity grow with the normalised flow `qn` 0–1. */
+function roadWaterPaint(t: MapTokens, qn: ExpressionSpecification) {
+  const width = (k: number): ExpressionSpecification => ['*', k, ['+', 3, ['*', 15, qn]]];
+  return {
+    'line-color': t['--road'],
+    'line-blur': 2,
+    'line-opacity': ['case', ['>', qn, 0], 0.55, 0] as ExpressionSpecification,
+    'line-width': ['interpolate', ['linear'], ['zoom'], 13, width(0.5), 15, width(1), 17, width(2)] as ExpressionSpecification,
+  };
+}
+
+/** Building fill from --bg-1 (low) to --bg-2 (tall): footprints read as texture, never brighter than water. */
+const BUILDING_LEVELS_TALL = 9;
+
+export function buildStyle({ graph, background, buildings, bbox, tokens: t, reducedMotion }: StyleOptions): StyleSpecification {
   const color = loadColor(t);
   const ring = areaRing(graph, bbox);
   const layers: LayerSpecification[] = [
@@ -211,6 +234,26 @@ export function buildStyle({ graph, background, bbox, tokens: t, reducedMotion }
       // DESIGN.md §4.6 raster recipe: nothing on the basemap brighter than the water.
       paint: { 'raster-opacity': 0.55, 'raster-saturation': -0.6, 'raster-brightness-max': 0.7, 'raster-contrast': 0.1 },
     });
+  }
+  if (buildings) {
+    layers.push(
+      {
+        id: LAYER.buildings,
+        type: 'fill',
+        source: SRC.buildings,
+        paint: {
+          'fill-color': ['interpolate', ['linear'], ['coalesce', ['get', 'levels'], 1], 1, t['--bg-1'], BUILDING_LEVELS_TALL, t['--bg-2']],
+          'fill-opacity': 0.9,
+        },
+      },
+      {
+        id: LAYER.buildingsOutline,
+        type: 'line',
+        source: SRC.buildings,
+        minzoom: 14.5,
+        paint: { 'line-color': t['--bg-2'], 'line-width': 0.75 },
+      },
+    );
   }
   layers.push(
     { id: LAYER.mask, type: 'fill', source: SRC.mask, paint: { 'fill-color': t['--map-outside'], 'fill-opacity': 0.7 } },
@@ -256,22 +299,14 @@ export function buildStyle({ graph, background, bbox, tokens: t, reducedMotion }
       type: 'line',
       source: SRC.streets,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': t['--road'],
-        'line-blur': 2,
-        'line-opacity': ['case', ['>', ['coalesce', ['feature-state', 'qn'], 0], 0], 0.55, 0],
-        'line-width': [
-          'interpolate',
-          ['linear'],
-          ['zoom'],
-          13,
-          ['*', 0.5, ['+', 3, ['*', 15, ['coalesce', ['feature-state', 'qn'], 0]]]],
-          15,
-          ['+', 3, ['*', 15, ['coalesce', ['feature-state', 'qn'], 0]]],
-          17,
-          ['*', 2, ['+', 3, ['*', 15, ['coalesce', ['feature-state', 'qn'], 0]]]],
-        ],
-      },
+      paint: roadWaterPaint(t, ['coalesce', ['feature-state', 'qn'], 0]),
+    },
+    {
+      id: LAYER.roadWaterDirect,
+      type: 'line',
+      source: SRC.directWater,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: roadWaterPaint(t, ['coalesce', ['get', 'qn'], 0]),
     },
     {
       id: LAYER.glow,
@@ -367,6 +402,8 @@ export function buildStyle({ graph, background, bbox, tokens: t, reducedMotion }
       [SRC.mask]: { type: 'geojson', data: maskCollection(ring) },
       [SRC.frame]: { type: 'geojson', data: frameCollection(ring) },
       [SRC.streets]: { type: 'geojson', data: graphStreets(graph), promoteId: 'id' },
+      [SRC.directWater]: { type: 'geojson', data: EMPTY_LINES },
+      ...(buildings ? { [SRC.buildings]: { type: 'geojson' as const, data: buildings } } : {}),
       [SRC.aryks]: { type: 'geojson', data: graphAryks(graph), promoteId: 'id' },
     },
     layers,

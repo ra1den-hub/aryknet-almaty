@@ -5,6 +5,8 @@
  */
 const FALLBACK = {
   '--bg-0': '#06101F',
+  '--bg-1': '#0B1A30',
+  '--bg-2': '#12263F',
   '--line-control': '#4F78A8',
   '--text-1': '#E8F1FA',
   '--text-3': '#7F97B3',

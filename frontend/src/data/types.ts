@@ -23,10 +23,21 @@ export type BackgroundCollection = FeatureCollection<LineString | MultiLineStrin
 
 export type BBox = [number, number, number, number];
 
+export interface BuildingProps {
+  kind: string;
+  /** building:levels from OSM; absent for about a quarter of the footprints */
+  levels?: number | null;
+}
+
+/** `data/buildings.geojson`: OSM footprints of the frame, drawn under streets and aryks. */
+export type BuildingCollection = FeatureCollection<Polygon, BuildingProps>;
+
 export interface Dataset {
   graph: EngineGraph;
   params: RuntimeParams;
   background: BackgroundCollection;
+  /** null when the file is absent: the map simply has no building layer. */
+  buildings: BuildingCollection | null;
   scenarios: Scenario[];
   bbox: BBox;
   /** True while Miku's real `aryk_graph.geojson` is not in `data/` yet. */

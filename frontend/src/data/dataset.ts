@@ -8,11 +8,12 @@ import areasJson from '@data/areas.json';
 import { indexGraph } from '../engine/graph';
 import { simulate } from '../engine/graphEngine';
 import type { EngineGraph, ModelParams, RuntimeParams } from '../engine/types';
-import type { BackgroundCollection, BBox, Dataset, Scenario } from './types';
+import type { BackgroundCollection, BBox, BuildingCollection, Dataset, Scenario } from './types';
 
 const graphFiles = import.meta.glob<unknown>('@data/aryk_graph.geojson', { import: 'default' });
 const streetsFiles = import.meta.glob<unknown>('@data/streets.geojson', { import: 'default' });
 const scenarioFiles = import.meta.glob<unknown>('@data/scenarios.json', { import: 'default' });
+const buildingFiles = import.meta.glob<unknown>('@data/buildings.geojson', { import: 'default' });
 
 const firstLoader = (files: Record<string, () => Promise<unknown>>) => Object.values(files)[0];
 
@@ -31,8 +32,15 @@ function isScenarioList(v: unknown): v is Scenario[] {
   );
 }
 
+const isFeatureCollection = (v: unknown): boolean =>
+  typeof v === 'object' && v !== null && (v as { type?: unknown }).type === 'FeatureCollection' && Array.isArray((v as { features?: unknown }).features);
+
 function isBackground(v: unknown): v is BackgroundCollection {
-  return typeof v === 'object' && v !== null && (v as { type?: unknown }).type === 'FeatureCollection';
+  return isFeatureCollection(v);
+}
+
+function isBuildings(v: unknown): v is BuildingCollection {
+  return isFeatureCollection(v);
 }
 
 function defaultBbox(): BBox {
@@ -91,6 +99,7 @@ export async function loadDataset(): Promise<Dataset> {
       graph,
       params,
       background: mock.buildMockBackground(),
+      buildings: null,
       scenarios: mock.mockScenarios(clogEdges),
       bbox: (graph.meta.bbox as BBox | undefined) ?? defaultBbox(),
       isMock: true,
@@ -99,10 +108,12 @@ export async function loadDataset(): Promise<Dataset> {
 
   const loadStreets = firstLoader(streetsFiles);
   const loadScenarios = firstLoader(scenarioFiles);
-  const [graphRaw, streetsRaw, scenariosRaw] = await Promise.all([
+  const loadBuildings = firstLoader(buildingFiles);
+  const [graphRaw, streetsRaw, scenariosRaw, buildingsRaw] = await Promise.all([
     loadGraph(),
     loadStreets ? loadStreets() : Promise.resolve(undefined),
     loadScenarios ? loadScenarios() : Promise.resolve(undefined),
+    loadBuildings ? loadBuildings() : Promise.resolve(undefined),
   ]);
   const graph = indexGraph(graphRaw);
   const scenarios = isScenarioList(scenariosRaw) ? scenariosRaw : fallbackScenarios(graph, params);
@@ -110,6 +121,7 @@ export async function loadDataset(): Promise<Dataset> {
     graph,
     params,
     background: isBackground(streetsRaw) ? streetsRaw : backgroundFromGraph({ graph }),
+    buildings: isBuildings(buildingsRaw) ? buildingsRaw : null,
     scenarios,
     bbox: Array.isArray(graph.meta.bbox) && graph.meta.bbox.length === 4 ? graph.meta.bbox : defaultBbox(),
     isMock: false,
