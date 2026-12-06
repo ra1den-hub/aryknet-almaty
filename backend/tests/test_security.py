@@ -1,8 +1,7 @@
 """Security regression tests (Reze, stage 1 audit 2026-12-06).
 
 Complements test_api.py; nothing here repeats its CORS, range or stub checks.
-Tests marked xfail(strict=True) document open findings (SEC-xx in the audit report): they turn
-into a failure as soon as the fix lands, so the marker must be removed together with the fix.
+Each test is a regression guard for an audit finding (SEC-xx); all stage 1 findings are fixed.
 """
 
 from __future__ import annotations
@@ -97,7 +96,6 @@ def test_cross_site_simple_request_is_not_executed(client):
     assert r.status_code == 422
 
 
-@pytest.mark.xfail(strict=True, reason="SEC-02: the body limit trusts Content-Length; chunked bodies bypass it")
 def test_body_limit_applies_to_chunked_requests(client):
     big = json.dumps({**VALID, "clog": {f"edge_{i:06d}": 0.5 for i in range(20000)}}).encode()
     assert len(big) > 4 * MAX_BODY_BYTES
@@ -105,7 +103,6 @@ def test_body_limit_applies_to_chunked_requests(client):
     assert r.status_code == 413
 
 
-@pytest.mark.xfail(strict=True, reason="SEC-02: 422 echoes the whole offending input back")
 def test_validation_error_does_not_reflect_large_input(client):
     r = client.post("/simulate", json={**VALID, "pad": "x" * 60_000})
     assert r.status_code == 422
@@ -136,14 +133,12 @@ def test_backend_container_is_not_root():
     assert users and users[-1] not in {"root", "0"}
 
 
-@pytest.mark.xfail(strict=True, reason="SEC-04: frontend image runs the nginx master as root")
 def test_frontend_container_is_not_root():
     dockerfile = (PROJECT / "frontend" / "Dockerfile").read_text(encoding="utf-8")
     final_stage = dockerfile.split("FROM ")[-1]
     assert "nginx-unprivileged" in final_stage or re.search(r"^USER\s+(?!root|0)\S+", final_stage, re.M)
 
 
-@pytest.mark.xfail(strict=True, reason="SEC-01/SEC-03: nginx sends no security headers and serves .mjs as octet-stream")
 def test_nginx_security_headers_and_mjs_type():
     conf = (PROJECT / "frontend" / "nginx.conf").read_text(encoding="utf-8")
     for header in ("Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy"):
@@ -153,7 +148,6 @@ def test_nginx_security_headers_and_mjs_type():
     assert re.search(r"mjs", conf), "module worker needs a JavaScript MIME type"
 
 
-@pytest.mark.xfail(strict=True, reason="SEC-05: .dockerignore rules match only the root .env")
 def test_dockerignore_covers_nested_env_files():
     rules = (PROJECT / ".dockerignore").read_text(encoding="utf-8").splitlines()
     assert "**/.env" in rules and "**/.env.*" in rules
