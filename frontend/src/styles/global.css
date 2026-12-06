@@ -420,9 +420,15 @@
     cursor: not-allowed;
   }
   @media (pointer: coarse) {
-    .chip {
+    .chip,
+    .segmented__cell,
+    .btn-sm {
       min-block-size: var(--h-touch);
     }
+  }
+  .map-page.is-mobile .segmented__cell,
+  .map-page.is-mobile .btn-sm {
+    min-block-size: var(--h-touch);
   }
 
   /* segmented radio groups (DESIGN.md §5.2) */
@@ -851,7 +857,7 @@
   .card {
     display: flex;
     flex-direction: column;
-    gap: var(--s-4);
+    gap: var(--s-3);
     padding: var(--s-4);
     border: 1px solid var(--line);
     border-radius: var(--r-3);
@@ -901,7 +907,7 @@
     color: var(--warn);
   }
   .card__section {
-    padding-block-start: var(--s-4);
+    padding-block-start: var(--s-3);
     border-block-start: 1px solid var(--line);
   }
   .card__load-head,
@@ -939,7 +945,7 @@
   .loadbar {
     position: relative;
     block-size: 8px;
-    margin-block: var(--s-2);
+    margin-block: var(--s-1) var(--s-2);
     border-radius: 4px;
     background: var(--bg-3);
   }
@@ -963,9 +969,10 @@
   }
   .params {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--s-3) var(--s-4);
-    padding-block-start: var(--s-4);
+    /* three columns: the card fits a 768 px tall screen with the clog controls in view */
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--s-2) var(--s-3);
+    padding-block-start: var(--s-3);
     border-block-start: 1px solid var(--line);
   }
   .params dt {
@@ -1416,8 +1423,10 @@
     inset-inline-end: var(--s-3);
     z-index: var(--z-panel);
     inline-size: var(--card-w);
-    max-block-size: calc(100% - var(--topbar-h) - 140px);
+    /* ends above the chat FAB, which shares the right column */
+    max-block-size: calc(100% - var(--topbar-h) - 3 * var(--s-3) - var(--fab-h) - var(--s-3));
     overflow: auto;
+    overscroll-behavior: contain;
     border-radius: var(--r-3);
   }
   .legend-anchor {
@@ -1425,8 +1434,23 @@
     inset-block-end: var(--s-3);
     inset-inline-start: calc(var(--panel-w) + 2 * var(--s-3));
     z-index: var(--z-panel);
-    inline-size: min(420px, calc(100% - var(--panel-w) - 160px));
+    /* what is left between the panel and the right column (FAB, or the card when open) */
+    --legend-room: calc(100vw - var(--panel-w) - var(--right-column) - 4 * var(--s-3));
+    max-inline-size: var(--legend-room);
   }
+  .legend-anchor .legend.is-open {
+    inline-size: min(var(--legend-w), var(--legend-room));
+  }
+  .map-page {
+    --fab-h: 48px;
+    --fab-w: 280px;
+    --legend-w: 420px;
+    --right-column: var(--fab-w);
+  }
+  .map-page.has-card {
+    --right-column: var(--card-w);
+  }
+  /* zoom, north arrow, scale and attribution step left of the open card */
   .chat-anchor {
     position: absolute;
     inset-block-end: var(--s-3);
@@ -1435,7 +1459,8 @@
   }
   .caption-anchor {
     position: absolute;
-    inset-block-end: calc(var(--s-3) + 72px);
+    /* above the legend and the chat FAB, set by MapPage from the measured legend */
+    inset-block-end: var(--caption-bottom, calc(var(--s-3) + 72px));
     inset-inline: calc(var(--panel-w) + 2 * var(--s-3)) var(--s-3);
     z-index: var(--z-caption);
     display: flex;
@@ -1608,11 +1633,10 @@
   .caption-anchor.is-mobile .caption__text {
     font-size: var(--fs-ui);
   }
-  .map-page.is-mobile .card .params {
-    grid-template-columns: 1fr;
-  }
+  /* phones and the longer Kazakh labels: two columns */
+  .map-page.is-mobile .card .params,
   :root:lang(kk) .card .params {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1652,6 +1676,24 @@
     color: var(--text-2);
     font-size: var(--fs-micro);
     font-weight: var(--fw-bold);
+  }
+  /* until the network is drawn the overlays wait (MapPage: is-booting), then fade in together */
+  .map-page.is-booting .map-main > :not(.map-root) {
+    visibility: hidden;
+  }
+  .map-page:not(.is-booting) .panel,
+  .map-page:not(.is-booting) .sheet,
+  .map-page:not(.is-booting) .legend-anchor,
+  .map-page:not(.is-booting) .chat-anchor {
+    animation: fade-in var(--t-base) var(--ease-out);
+  }
+  /* the jury scenario drives the camera: no zoom buttons under its caption */
+  .map-page.is-locked .map-controls {
+    visibility: hidden;
+  }
+  /* zoom and north arrow step left of the open segment card */
+  .map-page.has-card .map-controls {
+    inset-inline-end: calc(var(--card-w) + 2 * var(--s-3));
   }
   .is-mobile .map-controls {
     inset-block: calc(52px + var(--s-3)) auto;
@@ -1817,6 +1859,10 @@
 .is-mobile .map-root .maplibregl-ctrl-bottom-right {
   inset-block-end: 140px;
 }
+/* scale and attribution step left of the open segment card, with the zoom controls */
+.has-card .map-root .maplibregl-ctrl-bottom-right {
+  inset-inline-end: calc(var(--card-w) + 2 * var(--s-3));
+}
 .map-root .maplibregl-ctrl-scale {
   border-color: var(--line-control);
   background: transparent;
@@ -1899,7 +1945,11 @@
   .card,
   .toast,
   .caption,
-  .tile__delta {
+  .tile__delta,
+  .map-page .panel,
+  .map-page .sheet,
+  .map-page .legend-anchor,
+  .map-page .chat-anchor {
     animation: none;
   }
   .skeleton {

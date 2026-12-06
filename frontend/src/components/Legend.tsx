@@ -91,7 +91,7 @@ export function Legend({ defaultOpen = true, embedded }: LegendProps) {
     );
   }
   return (
-    <section className="legend" aria-label={t('legend.title')} data-testid="legend">
+    <section className={`legend ${open ? 'is-open' : ''}`} aria-label={t('legend.title')} data-testid="legend">
       <button type="button" className="legend__toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((v) => !v)}>
         <span className="label">{open ? t('legend.title') : t('legend.collapsed')}</span>
         <ChevronDown size={16} strokeWidth={1.75} className={open ? 'is-flipped' : ''} aria-hidden="true" />

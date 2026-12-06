@@ -96,6 +96,41 @@ export function SegmentCard({ aryk, edge, kClog, onClog, onReset, onClose, disab
         </p>
       </div>
 
+      <div className="card__section stack-12">
+        <div className="card__clog-head">
+          <span className="label">{t('card.clog')}</span>
+          {changed && (
+            <button type="button" className="btn-ghost btn-ghost--inline" onClick={onReset} disabled={disabled} data-testid="clog-reset">
+              <RotateCcw size={16} strokeWidth={1.75} aria-hidden="true" />
+              {t('card.reset')}
+            </button>
+          )}
+        </div>
+        <Segmented
+          label={t('card.clog')}
+          value={preset}
+          onChange={onClog}
+          disabled={disabled}
+          options={[
+            { value: CLOG_PRESETS[0], label: t('card.clog.clean'), testId: 'clog-preset-0' },
+            { value: CLOG_PRESETS[1], label: t('card.clog.leaves'), testId: 'clog-preset-50' },
+            { value: CLOG_PRESETS[2], label: t('card.clog.blocked'), testId: 'clog-preset-90' },
+          ]}
+        />
+        <RangeField
+          label={t('card.clog.slider')}
+          value={Math.min(kClog, CLOG_RANGE.max)}
+          {...CLOG_RANGE}
+          valueText={`${fmtNum(kClog, 2)} · ${withUnit(fmtPct(kClog), t('unit.pct'))}`}
+          minText="0"
+          maxText={fmtNum(CLOG_RANGE.max, 2)}
+          fill={clogFill(kClog)}
+          onChange={onClog}
+          disabled={disabled}
+          testId="clog-slider"
+          describedBy={hintIds.kclog}
+        />
+      </div>
       <dl className="params">
         <div>
           <dt>{t('card.widthLabel')}</dt>
@@ -143,42 +178,6 @@ export function SegmentCard({ aryk, edge, kClog, onClog, onReset, onClose, disab
       <span id={hintIds.kclog} className="visually-hidden">
         {t('card.kclog.hint')}
       </span>
-
-      <div className="card__section stack-12">
-        <div className="card__clog-head">
-          <span className="label">{t('card.clog')}</span>
-          {changed && (
-            <button type="button" className="btn-ghost btn-ghost--inline" onClick={onReset} disabled={disabled} data-testid="clog-reset">
-              <RotateCcw size={16} strokeWidth={1.75} aria-hidden="true" />
-              {t('card.reset')}
-            </button>
-          )}
-        </div>
-        <Segmented
-          label={t('card.clog')}
-          value={preset}
-          onChange={onClog}
-          disabled={disabled}
-          options={[
-            { value: CLOG_PRESETS[0], label: t('card.clog.clean'), testId: 'clog-preset-0' },
-            { value: CLOG_PRESETS[1], label: t('card.clog.leaves'), testId: 'clog-preset-50' },
-            { value: CLOG_PRESETS[2], label: t('card.clog.blocked'), testId: 'clog-preset-90' },
-          ]}
-        />
-        <RangeField
-          label={t('card.clog.slider')}
-          value={Math.min(kClog, CLOG_RANGE.max)}
-          {...CLOG_RANGE}
-          valueText={`${fmtNum(kClog, 2)} · ${withUnit(fmtPct(kClog), t('unit.pct'))}`}
-          minText="0"
-          maxText={fmtNum(CLOG_RANGE.max, 2)}
-          fill={clogFill(kClog)}
-          onChange={onClog}
-          disabled={disabled}
-          testId="clog-slider"
-          describedBy={hintIds.kclog}
-        />
-      </div>
     </section>
   );
 }
