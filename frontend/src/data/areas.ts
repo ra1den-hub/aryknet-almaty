@@ -8,6 +8,9 @@ import { AREAS_WITH_GRAPH } from './sources';
 interface RegistryEntry {
   title_ru?: string;
   title_kk?: string;
+  /** Short name for the switcher, where `title_*` is a long frame description (the pilot). */
+  title_short_ru?: string;
+  title_short_kk?: string;
 }
 
 interface Registry {
@@ -46,8 +49,14 @@ export function areaHref(area: string): string {
   return area === DEFAULT_AREA ? '/map' : `/map?${AREA_PARAM}=${encodeURIComponent(area)}`;
 }
 
-/** Title from the registry in the interface language (kk falls back to ru, then to the id). */
-export function registryTitle(area: string, lang: 'ru' | 'kk'): string {
+/** Registry title in the interface language: `title_short_*`, then `title_*`; undefined if neither. */
+export function registryTitle(area: string, lang: 'ru' | 'kk'): string | undefined {
   const entry = entries[area];
-  return (lang === 'kk' ? entry?.title_kk : undefined) ?? entry?.title_ru ?? area;
+  return lang === 'kk' ? (entry?.title_short_kk ?? entry?.title_kk) : (entry?.title_short_ru ?? entry?.title_ru);
+}
+
+/** Last resort for an area without a title in this language: the Russian one, then the id. */
+export function fallbackTitle(area: string): string {
+  const entry = entries[area];
+  return entry?.title_short_ru ?? entry?.title_ru ?? area;
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { areaTitle } from '../components/AreaSwitcher';
 import { AREA_IDS, areaFromSearch, areaHref, DEFAULT_AREA, JURY_AREA, NO_AREAS_BUILT, resolveArea } from './areas';
 import { buildBackground, loadDataset, loadOutline } from './dataset';
 import { AreaDataError, AREAS_WITH_GRAPH, loadAreaSources } from './sources';
@@ -19,6 +20,15 @@ describe('area registry (architecture §18.3, §18.5)', () => {
     expect(areaFromSearch('?area=strict')).toBe('pilot');
     expect(areaFromSearch('?area=../../etc')).toBe('pilot');
     expect(resolveArea(null)).toBe('pilot');
+  });
+
+  it('names areas title_short_* ?? title_*; the top bar keeps "Центр Алматы" for the pilot', () => {
+    expect(areaTitle('pilot', 'ru')).toBe('Пилот (центр)');
+    expect(areaTitle('pilot', 'kk')).toBe('Пилот (орталық)');
+    expect(areaTitle('almaly', 'ru')).toBe('Алмалинский район');
+    expect(areaTitle('almaly', 'kk')).toBe('Алмалы ауданы');
+    expect(areaTitle('pilot', 'ru', 'topbar')).toBe('Центр Алматы');
+    expect(areaTitle('almaly', 'kk', 'topbar')).toBe('Алмалы ауданы');
   });
 
   it('keeps /map for the default area', () => {

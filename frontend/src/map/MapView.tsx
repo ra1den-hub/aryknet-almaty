@@ -21,7 +21,7 @@ import type { LonLat, OutletKind, RunResult, Zone } from '../engine/types';
 import { useI18n } from '../i18n/i18n';
 import { fmtM3s, fmtNum, fmtPct, withUnit } from '../lib/format';
 import { growBBox, midpoint } from '../lib/geo';
-import { arykStreet, nodeLabel } from '../lib/labels';
+import { arykStreet, nodeLabel, outletLabel, riverNamesKk } from '../lib/labels';
 import { isPlainClick } from '../lib/router';
 import type { Selection } from '../state/simState';
 import { isBasemapError, watchBasemap, type BasemapState } from './basemap';
@@ -668,6 +668,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
 
   const streetName = (id: string) => arykStreet(graph, id, lang);
   const tipNode = outletTip ? graph.nodeById.get(outletTip.id) : undefined;
+  const riversKk = useMemo(() => riverNamesKk(background.features), [background]);
   const tipKind = tipNode?.outlet_kind ?? null;
   const showZoomHint = dense && map !== null && zoom < DENSE_DETAIL_ZOOM;
   const zoomToFlow = () => {
@@ -790,7 +791,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
           role="tooltip"
           data-testid="outlet-tip"
         >
-          <p className="outlet-tip__title">{nodeLabel(graph, tipNode.id, lang)}</p>
+          <p className="outlet-tip__title">{outletLabel(graph, tipNode.id, lang, riversKk, (name) => t('map.river', { name }))}</p>
           <p className="outlet-tip__line num">
             {t('outlet.took', { kind: t(OUTLET_KIND_KEY[tipKind]), flow: withUnit(fmtM3s(result.nodes[tipNode.id]?.to_collector_lps ?? 0), t('unit.m3s')) })}
           </p>

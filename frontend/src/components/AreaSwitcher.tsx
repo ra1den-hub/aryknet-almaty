@@ -5,7 +5,7 @@
  * of the new area, which is now the current one.
  */
 import { useEffect, useRef } from 'react';
-import { AREA_IDS, areaHref, registryTitle } from '../data/areas';
+import { AREA_IDS, areaHref, fallbackTitle, registryTitle } from '../data/areas';
 import { translate, useI18n, type Lang, type MessageKey } from '../i18n/i18n';
 import ru from '../i18n/ru.json';
 import { isPlainClick, navigate } from '../lib/router';
@@ -29,14 +29,17 @@ export function takeFocusRequest(target: Exclude<FocusRequest, null>, final: boo
 const hasKey = (key: string): key is MessageKey => key in ru;
 
 /**
- * Short name of an area. The registry title is the source (DESIGN.md §10.1); the i18n pack may
- * override it where the registry holds a long frame description (the pilot). `topbar` names the
- * area in the top bar ("Центр Алматы" for the pilot).
+ * Short name of an area (DESIGN.md §10.1): `title_short_*` ?? `title_*` from the registry ?? the
+ * i18n pack (`area.<id>`) ?? the Russian title. `topbar` names the area in the top bar, where an
+ * i18n `area.<id>.topbar` wins ("Центр Алматы" for the pilot, as before areas existed).
  */
 export function areaTitle(area: string, lang: Lang, place: 'switch' | 'topbar' = 'switch'): string {
-  const keys = place === 'topbar' ? [`area.${area}.topbar`, `area.${area}`] : [`area.${area}`];
-  const key = keys.find(hasKey);
-  return key ? translate(lang, key) : registryTitle(area, lang);
+  const topbarKey = `area.${area}.topbar`;
+  if (place === 'topbar' && hasKey(topbarKey)) return translate(lang, topbarKey);
+  const fromRegistry = registryTitle(area, lang);
+  if (fromRegistry) return fromRegistry;
+  const key = `area.${area}`;
+  return hasKey(key) ? translate(lang, key) : fallbackTitle(area);
 }
 
 /** Several areas are built: the switcher and area names are shown at all. */

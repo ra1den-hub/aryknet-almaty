@@ -291,7 +291,6 @@
   "scenario.reset": "Бітелулерді тазарту",
 
   "area.nav": "Аудан",
-  "area.pilot": "Пилот (орталық)",
   "area.pilot.topbar": "Алматы орталығы",
   "area.change": "Ауданды ауыстыру: {title}",
   "area.open": "Ауданды ашу: {title}",

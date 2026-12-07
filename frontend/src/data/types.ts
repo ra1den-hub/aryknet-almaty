@@ -16,6 +16,8 @@ export interface BackgroundProps {
   kind: 'street' | 'river' | string;
   highway?: string;
   name?: string;
+  /** Rivers: Kazakh name from OSM, null when OSM has none (then `name` is shown). */
+  name_kk?: string | null;
 }
 
 /** `streets.geojson`: street lines of the area and the rivers (offline basemap). */

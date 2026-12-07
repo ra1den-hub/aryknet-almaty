@@ -92,6 +92,8 @@ export function buildDenseLabelIndex(graph: EngineGraph, background: BackgroundC
     const coords = f.geometry.coordinates as LonLat[];
     if (coords.length < 2) continue;
     const c = rivers.get(name) ?? { ru: name, kk: name, rank: 0, total: 0, segments: [] };
+    const kk = f.properties?.name_kk;
+    if (kk) c.kk = kk;
     const length = lineLengthM(coords);
     c.total += length;
     c.segments.push(segmentOf(coords, length));

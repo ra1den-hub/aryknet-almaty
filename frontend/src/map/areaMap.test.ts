@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { loadDataset } from '../data/dataset';
+import { outletLabel, riverNamesKk } from '../lib/labels';
 import type { LonLat } from '../engine/types';
 import { buildDenseLabelIndex, LABEL_SPACING_PX, pickDenseLabels } from './denseLabels';
 import { particleBudget, particlesVisible } from './particles';
@@ -73,5 +74,28 @@ describe('dense labels (DESIGN.md §10.5)', async () => {
     if (!first) throw new Error('no labels');
     const blocked = pickDenseLabels(index, view(14.5), [first], 'ru', (name) => name);
     expect(blocked[0]?.key).not.toBe(labels[0]?.key);
+  });
+});
+
+describe('Kazakh river names (streets.geojson name_kk)', async () => {
+  const d = await loadDataset('almaly');
+  const riversKk = riverNamesKk(d.background.features);
+  const kkRiver = (name: string) => `${name} өзені`;
+
+  it('river labels use name_kk ?? name', () => {
+    const index = buildDenseLabelIndex(d.graph, d.background, d.outline.ring, d.traits);
+    expect(index.rivers.map((r) => r.kk).sort()).toEqual(['Есентай', 'Үлкен Алматы']);
+  });
+
+  it('a river outlet label in kk is rebuilt from the river name, other labels stay as in the graph', () => {
+    const bank = d.graph.nodes.find((n) => n.outlet_kind === 'river' && n.river === 'Большая Алматинка');
+    if (!bank) throw new Error('no outlet to the Bolshaya Almatinka');
+    const label = outletLabel(d.graph, bank.id, 'kk', riversKk, kkRiver);
+    expect(label.endsWith('× Үлкен Алматы өзені')).toBe(true);
+    expect(label).not.toContain('Большая');
+    expect(outletLabel(d.graph, bank.id, 'ru', riversKk, kkRiver)).toBe(bank.label);
+    const boundary = d.graph.nodes.find((n) => n.outlet_kind === 'boundary');
+    if (!boundary) throw new Error('no boundary outlet');
+    expect(outletLabel(d.graph, boundary.id, 'kk', riversKk, kkRiver)).toBe(boundary.label_kk);
   });
 });

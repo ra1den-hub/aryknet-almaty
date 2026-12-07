@@ -291,7 +291,6 @@
   "scenario.reset": "Сбросить засоры",
 
   "area.nav": "Район",
-  "area.pilot": "Пилот (центр)",
   "area.pilot.topbar": "Центр Алматы",
   "area.change": "Сменить район: {title}",
   "area.open": "Открыть район: {title}",
