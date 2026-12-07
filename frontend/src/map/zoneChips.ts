@@ -82,3 +82,14 @@ export function declutterChips(items: readonly ChipInput[]): Map<string, ChipDec
   }
   return result;
 }
+
+/**
+ * DESIGN.md §10.5, dense area: the zones that get a DOM marker (circle + chip) — the `limit`
+ * biggest of those in view. The rest are drawn by a GL circle layer; all stay in the list.
+ */
+export function pickDomZones<Z extends { node_id: string; volume_m3: number }>(zones: readonly Z[], inView: (z: Z) => boolean, limit: number): Z[] {
+  return zones
+    .filter(inView)
+    .sort((a, b) => b.volume_m3 - a.volume_m3 || (a.node_id < b.node_id ? -1 : 1))
+    .slice(0, limit);
+}

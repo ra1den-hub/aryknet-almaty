@@ -12,6 +12,8 @@
   --water-a12: rgb(34 211 255 / .12); --road-a16: rgb(255 138 31 / .16); --flood-a16: rgb(255 69 88 / .16);
   /* карта: офлайн-подложка */
   --map-street-minor: #1B3554; --map-street-major: #24476C; --map-outside: #040B16; --map-frame: #2C4D75;
+  /* районы (DESIGN.md §10): «допущение» в заливках */
+  --hatch-assumed: repeating-linear-gradient(135deg, var(--water-dim) 0 3px, var(--bg-3) 3px 6px);
   /* типографика */
   --font: 'Golos Text Variable', 'Golos Text', system-ui, 'Segoe UI', sans-serif;
   --fs-hero: clamp(2.75rem, 9vw, 7rem); --fs-h1: clamp(1.5rem, 3vw, 2.25rem);

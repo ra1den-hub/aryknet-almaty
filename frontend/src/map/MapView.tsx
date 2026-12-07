@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { ArrowRight, ZoomIn } from 'lucide-react';
 import {
   Map as MapLibre,
   ScaleControl,
@@ -9,16 +10,19 @@ import {
   type MapMouseEvent,
   type PaddingOptions,
 } from 'maplibre-gl';
-import type { FeatureCollection, LineString } from 'geojson';
+import type { FeatureCollection, LineString, Point } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './setupMaplibre';
 import { Camera, Construction, Droplets, Leaf, Minus, OctagonX, Plus, BrushCleaning } from 'lucide-react';
-import type { Dataset } from '../data/types';
-import type { LonLat, RunResult } from '../engine/types';
+import { AREA_IDS, areaHref } from '../data/areas';
+import { loadOutline } from '../data/dataset';
+import type { AreaOutline, Dataset } from '../data/types';
+import type { LonLat, OutletKind, RunResult, Zone } from '../engine/types';
 import { useI18n } from '../i18n/i18n';
-import { fmtNum, fmtPct, withUnit } from '../lib/format';
+import { fmtM3s, fmtNum, fmtPct, withUnit } from '../lib/format';
 import { growBBox, midpoint } from '../lib/geo';
 import { arykStreet, nodeLabel } from '../lib/labels';
+import { isPlainClick } from '../lib/router';
 import type { Selection } from '../state/simState';
 import { isBasemapError, watchBasemap, type BasemapState } from './basemap';
 import { BASEMAP_ENABLED } from './cityBasemap';
@@ -26,12 +30,42 @@ import { HtmlMarker } from './HtmlMarker';
 import { readMapTokens } from './mapTokens';
 import { ParticleOverlay } from './particles';
 import { pickStreetLabels } from './streetLabels';
-import { declutterChips, zoneDiameter } from './zoneChips';
-import { buildStyle, CHEVRON_IMAGE, chevronImage, LAYER, SRC } from './style';
+import { buildDenseLabelIndex, pickDenseLabels } from './denseLabels';
+import { declutterChips, pickDomZones, zoneDiameter } from './zoneChips';
+import {
+  buildStyle,
+  CHEVRON_IMAGE,
+  chevronImage,
+  DENSE_DETAIL_ZOOM,
+  EMPTY_POINTS,
+  HOT_LOAD,
+  LAYER,
+  OUTLET_IMAGE,
+  OUTLET_LAYERS,
+  outletImage,
+  outlineLines,
+  SRC,
+} from './style';
 import type { MessageKey } from '../i18n/i18n';
+import { AssumedBadge } from '../components/AssumedBadge';
 
 const MIN_ZOOM = 12.5;
 const MAX_ZOOM = 18;
+/** Dense area before its fit is known (the real minimum is set on load: fit − 0.5, DESIGN.md §10.4). */
+const DENSE_PROVISIONAL_MIN_ZOOM = 9;
+const DENSE_MIN_ZOOM_BELOW_FIT = 0.5;
+/** §10.5 overview hint: "zoom in to see the flow" brings the camera here. */
+const HINT_TARGET_ZOOM = 14.5;
+const HINT_EASE_MS = 800;
+/** §10.4: the neighbour's label is shown while its centre is in view and zoom is below this. */
+const NEIGHBOUR_LABEL_MAX_ZOOM = 14.5;
+/** §10.5: zones with a DOM marker (chip) in a dense area; the rest are GL circles. */
+const DOM_ZONES = { desktop: 12, mobile: 6 } as const;
+const OUTLET_HIT_PX = 12;
+/** Closer than this to the top (under the top bar), the outlet tooltip opens below its symbol. */
+const OUTLET_TIP_FLIP_PX = 160;
+/** --ease-in-out (tokens.css) for MapLibre, which needs a function. */
+const easeInOut = (x: number): number => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
 // Wide enough for a fit with large overlay padding (legend, sheet) without maxBounds clamping it.
 const MAX_BOUNDS_MARGIN_M = 2000;
 /** With the city basemap drawn: zoom out to the whole city for context (the start frame stays the area). */
@@ -121,11 +155,16 @@ interface MapViewProps {
   onPickPoint?: ((at: LonLat) => void) | null;
   /** Marker of the checked photo. */
   photoPin?: PhotoPin | null;
+  /** Title of another area (the neighbour's label on the map). */
+  areaTitle: (area: string) => string;
+  /** The neighbour's label was clicked: open that area. */
+  onOpenArea: (area: string) => void;
 }
 
 export interface PhotoPin {
   at: LonLat;
-  kind: 'draft' | 'pilot' | 'city';
+  /** `area`: next to an aryk of the open area; `other`: in another built area; `city`: outside all. */
+  kind: 'draft' | 'area' | 'other' | 'city';
   /** Shown next to the marker (outside the pilot area). */
   caption: string | null;
 }
@@ -135,6 +174,36 @@ function dataAttribution(graph: Dataset['graph']): string {
   const fromMeta = graph.meta.attribution;
   return typeof fromMeta === 'string' && fromMeta.trim() ? fromMeta : '© OpenStreetMap contributors';
 }
+
+/** Widest side of a bbox, m: a local map of a big area must be allowed to show all of it. */
+function bboxSpanM([w, s, e, n]: Dataset['bbox']): number {
+  const kx = 111_320 * Math.cos((((s + n) / 2) * Math.PI) / 180);
+  return Math.max((e - w) * kx, (n - s) * 111_320);
+}
+
+interface Neighbour {
+  area: string;
+  outline: AreaOutline;
+  center: LonLat;
+}
+
+function ringCenter(ring: readonly LonLat[]): LonLat {
+  const lons = ring.map((p) => p[0]);
+  const lats = ring.map((p) => p[1]);
+  return [(Math.min(...lons) + Math.max(...lons)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2];
+}
+
+interface OutletTip {
+  id: string;
+  x: number;
+  y: number;
+}
+
+const OUTLET_KIND_KEY: Record<OutletKind, MessageKey> = {
+  river: 'outlet.river',
+  collector: 'outlet.collector',
+  boundary: 'outlet.boundary',
+};
 
 
 export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(props, ref) {
@@ -156,6 +225,8 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     compactAttribution,
     onPickPoint = null,
     photoPin = null,
+    areaTitle,
+    onOpenArea,
   } = props;
   const { t, lang } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -163,6 +234,10 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
   const [map, setMap] = useState<MapLibreMap | null>(null);
   const [zoom, setZoom] = useState(14);
   const [viewKey, setViewKey] = useState(0);
+  /** Dense area: marker and label choices depend on what is in view; bumped on moveend. */
+  const [moveKey, setMoveKey] = useState(0);
+  const [outletTip, setOutletTip] = useState<OutletTip | null>(null);
+  const [neighbours, setNeighbours] = useState<Neighbour[]>([]);
   const resultRef = useRef(result);
   resultRef.current = result;
   const paddingRef = useRef(padding);
@@ -177,24 +252,30 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
   handlers.current = { onSelectEdge, onSelectZone, onReady, interactive, onPickPoint };
   const [basemap, setBasemap] = useState<BasemapState>('local');
 
-  const { graph, bbox, background, buildings } = dataset;
+  const { graph, bbox, background, buildings, outline, traits } = dataset;
+  const { dense, drains } = traits;
   const tokens = useMemo(() => readMapTokens(), []);
-  const labels = useMemo(() => pickStreetLabels(graph, lang), [graph, lang]);
+  const labels = useMemo(() => (dense ? [] : pickStreetLabels(graph, lang)), [graph, lang, dense]);
+  const denseIndex = useMemo(() => (dense ? buildDenseLabelIndex(graph, background, outline.ring, traits) : null), [dense, graph, background, outline, traits]);
+  /** Edge → load last written to the map: feature states are set only for edges that changed (§18.6). */
+  const shownLoads = useRef(new Map<string, number>());
 
   // --- map lifecycle -------------------------------------------------------
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+    shownLoads.current = new Map();
+    const localMargin = dense ? Math.max(MAX_BOUNDS_MARGIN_M, bboxSpanM(bbox)) : MAX_BOUNDS_MARGIN_M;
     const instance = new MapLibre({
       container,
-      style: buildStyle({ graph, background, buildings, bbox, tokens, reducedMotion }),
+      style: buildStyle({ graph, background, buildings, outline, traits, tokens, reducedMotion }),
       bounds: bbox as LngLatBoundsLike,
       fitBoundsOptions: { padding: homePaddingRef.current },
       locale: mapLocale(tRef.current),
-      minZoom: MIN_ZOOM,
+      minZoom: dense ? DENSE_PROVISIONAL_MIN_ZOOM : MIN_ZOOM,
       maxZoom: MAX_ZOOM,
       // Fixed for the map's life (see basemap.ts): city-wide when the basemap may be drawn.
-      maxBounds: growBBox(bbox, BASEMAP_ENABLED ? CITY_MARGIN_M : MAX_BOUNDS_MARGIN_M) as LngLatBoundsLike,
+      maxBounds: growBBox(bbox, BASEMAP_ENABLED ? CITY_MARGIN_M : localMargin) as LngLatBoundsLike,
       dragRotate: false,
       pitchWithRotate: false,
       attributionControl: { compact: true, customAttribution: dataAttribution(graph) },
@@ -210,23 +291,39 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
 
     let stopBasemap: (() => void) | null = null;
     // The reduced-motion chevron layer asks for its icon before 'load'; supply it on demand.
+    const outletKinds = Object.entries(OUTLET_IMAGE) as [OutletKind, string][];
     instance.setMissingStyleImageResolver((id) => {
-      if (id !== CHEVRON_IMAGE || instance.hasImage(id)) return;
-      const image = chevronImage();
-      if (image) instance.addImage(id, image, { sdf: true, pixelRatio: 2 });
+      if (instance.hasImage(id)) return;
+      if (id === CHEVRON_IMAGE) {
+        const image = chevronImage();
+        if (image) instance.addImage(id, image, { sdf: true, pixelRatio: 2 });
+        return;
+      }
+      const kind = outletKinds.find(([, image]) => image === id)?.[0];
+      const image = kind ? outletImage(kind, tokens) : null;
+      if (image) instance.addImage(id, image, { pixelRatio: 2 });
     });
     instance.on('load', () => {
       // Overlays (legend, sheet) are measured after the map was created: fit again with the
       // padding as it is now, without animation.
       instance.fitBounds(bbox as LngLatBoundsLike, { padding: homePaddingRef.current, absolutePadding: true, duration: 0 });
+      // §10.4: a dense area may not be zoomed out further than half a step below its own fit
+      const minZoom = dense ? instance.getZoom() - DENSE_MIN_ZOOM_BELOW_FIT : null;
+      if (minZoom !== null) instance.setMinZoom(minZoom);
       pendingCamera.current?.(instance);
       pendingCamera.current = null;
-      stopBasemap = watchBasemap(instance, { tokens, minZoom: { local: MIN_ZOOM, city: CITY_MIN_ZOOM }, onChange: setBasemap });
+      stopBasemap = watchBasemap(instance, {
+        tokens,
+        minZoom: minZoom === null ? { local: MIN_ZOOM, city: CITY_MIN_ZOOM } : { local: minZoom, city: minZoom },
+        onChange: setBasemap,
+      });
       setZoom(instance.getZoom());
       setMap(instance);
       handlers.current.onReady?.();
     });
     instance.on('zoomend', () => setZoom(instance.getZoom()));
+    instance.on('movestart', () => setOutletTip(null));
+    if (dense) instance.on('moveend', () => setMoveKey((n) => n + 1));
     // Relative screen positions of markers change only with zoom and pitch (not with panning).
     instance.on('pitchend', () => setViewKey((n) => n + 1));
     instance.on('resize', () => setViewKey((n) => n + 1));
@@ -245,12 +342,47 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     };
     instance.on('mousemove', LAYER.hit, (e: MapLayerMouseEvent) => handlers.current.interactive && !handlers.current.onPickPoint && setHover(featureId(e)));
     instance.on('mouseleave', LAYER.hit, () => setHover(null));
+
+    // §10.2: outlet symbols explain themselves on hover or tap (24 px hit area)
+    const outletAt = (x: number, y: number): OutletTip | null => {
+      const box: [[number, number], [number, number]] = [
+        [x - OUTLET_HIT_PX, y - OUTLET_HIT_PX],
+        [x + OUTLET_HIT_PX, y + OUTLET_HIT_PX],
+      ];
+      const layers = OUTLET_LAYERS.filter((id) => instance.getLayer(id));
+      const id = layers.length > 0 ? instance.queryRenderedFeatures(box, { layers })[0]?.properties?.id : undefined;
+      const node = typeof id === 'string' ? graph.nodeById.get(id) : undefined;
+      if (!node) return null;
+      const p = instance.project([node.lon, node.lat]);
+      return { id: node.id, x: p.x, y: p.y };
+    };
+    if (drains) {
+      instance.on('mousemove', (e: MapMouseEvent) => {
+        if (handlers.current.onPickPoint) return;
+        const tip = outletAt(e.point.x, e.point.y);
+        setOutletTip((prev) => (tip?.id === prev?.id ? prev : tip));
+        if (tip) instance.getCanvas().style.cursor = 'pointer';
+      });
+    }
+
     instance.on('click', (e: MapMouseEvent) => {
       if (!handlers.current.interactive) return;
       const pick = handlers.current.onPickPoint;
       if (pick) {
         pick([e.lngLat.lng, e.lngLat.lat]);
         return;
+      }
+      if (drains) {
+        const tip = outletAt(e.point.x, e.point.y);
+        setOutletTip(tip);
+        if (tip) return;
+      }
+      if (dense && instance.getLayer(LAYER.zoneCircles)) {
+        const zone = instance.queryRenderedFeatures(e.point, { layers: [LAYER.zoneCircles] })[0]?.properties?.id;
+        if (typeof zone === 'string') {
+          handlers.current.onSelectZone(zone);
+          return;
+        }
       }
       const hit = instance.queryRenderedFeatures(e.point, { layers: [LAYER.hit] })[0];
       const id = hit?.properties?.id;
@@ -263,7 +395,25 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
       instance.remove();
     };
     // Created once per dataset; motion preference changes are applied by the effect below.
-  }, [graph, background, buildings, bbox, tokens]);
+  }, [graph, background, buildings, bbox, outline, traits, dense, drains, tokens]);
+
+  // --- neighbouring areas: outline "shadow" and a label (DESIGN.md §10.4); never their network --
+  useEffect(() => {
+    if (!map || dataset.isMock) return undefined;
+    let cancelled = false;
+    const others = AREA_IDS.filter((id) => id !== dataset.area);
+    Promise.all(others.map((area) => loadOutline(area).then((o) => ({ area, outline: o, center: ringCenter(o.ring) }))))
+      .then((list) => {
+        if (cancelled) return;
+        map.getSource<GeoJSONSource>(SRC.neighbours)?.setData(outlineLines(list.map((n) => n.outline.ring)));
+        setNeighbours(list);
+      })
+      // a missing neighbour is only a missing shadow, never an error of this area
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [map, dataset.area, dataset.isMock]);
 
   // --- language: MapLibre's own labels (canvas, attribution button) ------------------
   useEffect(() => {
@@ -297,7 +447,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     canvas.dataset.testid = 'particles';
     const host = map.getCanvasContainer();
     host.insertBefore(canvas, map.getCanvas().nextSibling);
-    const overlay = new ParticleOverlay(map, canvas, graph, { mobile, tokens });
+    const overlay = new ParticleOverlay(map, canvas, graph, { mobile, tokens, dense });
     particlesRef.current = overlay;
     overlay.update(graph, resultRef.current);
     overlay.start();
@@ -306,18 +456,35 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
       canvas.remove();
       particlesRef.current = null;
     };
-  }, [map, graph, mobile, reducedMotion, tokens]);
+  }, [map, graph, mobile, reducedMotion, tokens, dense]);
 
   // --- result → feature states and particles ----------------------------------
   useEffect(() => {
     if (!map) return;
+    const shown = shownLoads.current;
     for (const a of graph.aryks) {
-      map.setFeatureState({ source: SRC.aryks, id: a.id }, { load: result.edges[a.id]?.load ?? 0 });
+      const load = result.edges[a.id]?.load ?? 0;
+      if (shown.get(a.id) === load) continue;
+      shown.set(a.id, load);
+      map.setFeatureState({ source: SRC.aryks, id: a.id }, { load });
+    }
+    if (dense) {
+      const hot: FeatureCollection<LineString> = {
+        type: 'FeatureCollection',
+        features: graph.aryks
+          .filter((a) => (result.edges[a.id]?.load ?? 0) >= HOT_LOAD)
+          .map((a) => ({
+            type: 'Feature' as const,
+            properties: { id: a.id, width_class: a.width_class, load: result.edges[a.id]?.load ?? 0 },
+            geometry: { type: 'LineString' as const, coordinates: a.coords },
+          })),
+      };
+      map.getSource<GeoJSONSource>(SRC.hotAryks)?.setData(hot);
     }
     const minFlow = dataset.params.street_flow_min_lps;
-    const shown = result.surface_links.filter((l) => l.flow_lps >= minFlow && l.street_id !== null);
+    const streetLinks = result.surface_links.filter((l) => l.flow_lps >= minFlow && l.street_id !== null);
     const qMax = result.surface_links.reduce((m, l) => (l.flow_lps >= minFlow ? Math.max(m, l.flow_lps) : m), 0);
-    const qn = new Map(shown.map((l) => [l.street_id as string, qMax > 0 ? Math.min(l.flow_lps / qMax, 1) : 0]));
+    const qn = new Map(streetLinks.map((l) => [l.street_id as string, qMax > 0 ? Math.min(l.flow_lps / qMax, 1) : 0]));
     for (const s of graph.streets) map.setFeatureState({ source: SRC.streets, id: s.id }, { qn: qn.get(s.id) ?? 0 });
     // Links without a street between their nodes: a straight line (architecture §6.2).
     const direct = result.surface_links.filter((l) => l.flow_lps >= minFlow && l.street_id === null);
@@ -336,7 +503,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     };
     map.getSource<GeoJSONSource>(SRC.directWater)?.setData(lines);
     particlesRef.current?.update(graph, result);
-  }, [map, graph, result, dataset.params.street_flow_min_lps, reducedMotion]);
+  }, [map, graph, result, dataset.params.street_flow_min_lps, reducedMotion, dense]);
 
   const selectedEdge = selection?.type === 'edge' ? selection.id : null;
   useEffect(() => {
@@ -405,16 +572,43 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
   }, [map, bbox, graph, reducedMotion]);
 
   // --- derived marker data ----------------------------------------------------------
+  /** Zones drawn as DOM markers: all in the pilot; the biggest in view in a dense area (§10.5). */
+  const domZones = useMemo<Zone[]>(() => {
+    if (!dense) return result.zones;
+    if (!map) return [];
+    const b = map.getBounds();
+    const inView = (z: Zone) => b.contains([z.lon, z.lat]);
+    return pickDomZones(result.zones, inView, mobile ? DOM_ZONES.mobile : DOM_ZONES.desktop);
+    // moveKey: the view changed
+  }, [dense, map, result.zones, mobile, moveKey]);
+
+  // dense area: every zone without a DOM marker is a GL circle (same click)
+  useEffect(() => {
+    if (!map || !dense) return;
+    const dom = new Set(domZones.map((z) => z.node_id));
+    const circles: FeatureCollection<Point> = {
+      type: 'FeatureCollection',
+      features: result.zones
+        .filter((z) => !dom.has(z.node_id))
+        .map((z) => ({
+          type: 'Feature' as const,
+          properties: { id: z.node_id, r: zoneDiameter(z.volume_m3, DENSE_DETAIL_ZOOM) / 2 },
+          geometry: { type: 'Point' as const, coordinates: [z.lon, z.lat] },
+        })),
+    };
+    map.getSource<GeoJSONSource>(SRC.zoneCircles)?.setData(circles.features.length > 0 ? circles : EMPTY_POINTS);
+  }, [map, dense, domZones, result.zones]);
+
   const chips = useMemo(() => {
     if (!map) return new Map<string, { shown: boolean; extra: number }>();
     return declutterChips(
-      result.zones.map((z) => {
+      domZones.map((z) => {
         const p = map.project([z.lon, z.lat]);
         return { id: z.node_id, x: p.x, y: p.y, d: zoneDiameter(z.volume_m3, zoom), volume: z.volume_m3, text: withUnit(fmtNum(z.volume_m3), t('unit.m3')) };
       }),
     );
     // viewKey: re-project after pitch or resize; panning does not change relative positions.
-  }, [map, result.zones, zoom, viewKey, t]);
+  }, [map, domZones, zoom, viewKey, t]);
 
   const clogMarkers = useMemo(
     () =>
@@ -429,7 +623,10 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     if (!showRecMarkers) return [];
     const seen = new Set<string>();
     const out: { key: string; action: 'clean' | 'rebuild'; at: LonLat; street: string; edgeId: string | null }[] = [];
+    // dense area: recommendations of the zones that have a DOM marker (the 80-marker budget, §18.6)
+    const dom = new Set(domZones.map((z) => z.node_id));
     for (const rec of result.recommendations) {
+      if (dense && !dom.has(rec.node_id)) continue;
       const edgeId = rec.action === 'clean' ? rec.clean_edges[0]?.edge_id : rec.overloaded_edges[0]?.edge_id;
       const aryk = edgeId ? graph.arykById.get(edgeId) : undefined;
       const gapNode = rec.gap_nodes[0] ? graph.nodeById.get(rec.gap_nodes[0]) : undefined;
@@ -440,9 +637,45 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
       else if (gapNode) out.push({ key, action: rec.action, at: [gapNode.lon, gapNode.lat], street: nodeLabel(graph, gapNode.id, lang), edgeId: null });
     }
     return out;
-  }, [showRecMarkers, result, graph, lang]);
+  }, [showRecMarkers, result, graph, lang, dense, domZones]);
+
+  const visibleNeighbours = useMemo(() => {
+    if (!map || zoom >= NEIGHBOUR_LABEL_MAX_ZOOM) return [];
+    const b = map.getBounds();
+    return neighbours.filter((n) => b.contains(n.center));
+    // moveKey / viewKey: the view changed
+  }, [map, neighbours, zoom, moveKey, viewKey]);
+
+  // dense area labels: after the markers, which win any overlap (§10.5)
+  const denseLabels = useMemo(() => {
+    if (!map || !denseIndex) return [];
+    const b = map.getBounds();
+    const markerPoints = [
+      ...domZones.map((z) => map.project([z.lon, z.lat])),
+      ...clogMarkers.map((c) => map.project(c.at)),
+      ...recMarkers.map((m) => map.project(m.at)),
+      ...visibleNeighbours.map((n) => map.project(n.center)),
+    ];
+    return pickDenseLabels(
+      denseIndex,
+      { zoom, inView: (at) => b.contains(at), project: (at) => map.project(at) },
+      markerPoints,
+      lang,
+      (name) => t('map.river', { name }),
+    );
+    // moveKey / viewKey: the view changed
+  }, [map, denseIndex, zoom, moveKey, viewKey, domZones, clogMarkers, recMarkers, visibleNeighbours, lang, t]);
 
   const streetName = (id: string) => arykStreet(graph, id, lang);
+  const tipNode = outletTip ? graph.nodeById.get(outletTip.id) : undefined;
+  const tipKind = tipNode?.outlet_kind ?? null;
+  const showZoomHint = dense && map !== null && zoom < DENSE_DETAIL_ZOOM;
+  const zoomToFlow = () => {
+    if (!map) return;
+    const options = { center: map.getCenter(), zoom: HINT_TARGET_ZOOM };
+    if (reducedMotion) map.jumpTo(options);
+    else map.easeTo({ ...options, duration: HINT_EASE_MS, easing: easeInOut });
+  };
 
   return (
     <div className={`map-root ${onPickPoint ? 'is-picking' : ''}`} data-testid="map" data-ready={map ? 'true' : 'false'} data-basemap={basemap}>
@@ -455,6 +688,29 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
                 <span aria-hidden="true">{l.name}</span>
               </HtmlMarker>
             ))}
+          {denseLabels.map((l) => (
+            <HtmlMarker key={l.key} map={map} lngLat={l.at} rotation={l.angle} className={l.kind === 'river' ? 'river-label' : 'street-label'}>
+              <span aria-hidden="true">{l.name}</span>
+            </HtmlMarker>
+          ))}
+          {visibleNeighbours.map((n) => (
+            <HtmlMarker key={`neighbour-${n.area}`} map={map} lngLat={n.center}>
+              <a
+                href={areaHref(n.area)}
+                className="neighbour-label"
+                aria-label={t('area.open', { title: areaTitle(n.area) })}
+                data-testid={`neighbour-${n.area}`}
+                onClick={(e) => {
+                  if (!isPlainClick(e)) return;
+                  e.preventDefault();
+                  onOpenArea(n.area);
+                }}
+              >
+                {areaTitle(n.area)}
+                <ArrowRight size={14} strokeWidth={2} aria-hidden="true" />
+              </a>
+            </HtmlMarker>
+          ))}
           {clogMarkers.map(({ aryk, k, at }) => (
             <HtmlMarker key={`clog-${aryk.id}`} map={map} lngLat={at}>
               <button
@@ -486,7 +742,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
               </button>
             </HtmlMarker>
           ))}
-          {result.zones.map((z, i) => {
+          {domZones.map((z, i) => {
             const d = zoneDiameter(z.volume_m3, zoom);
             const chip = chips.get(z.node_id) ?? { shown: true, extra: 0 };
             return (
@@ -526,6 +782,32 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
             </HtmlMarker>
           )}
         </>
+      )}
+      {tipNode && tipKind && outletTip && (
+        <div
+          className={`outlet-tip ${outletTip.y < OUTLET_TIP_FLIP_PX ? 'is-below' : ''}`}
+          style={{ left: outletTip.x, top: outletTip.y }}
+          role="tooltip"
+          data-testid="outlet-tip"
+        >
+          <p className="outlet-tip__title">{nodeLabel(graph, tipNode.id, lang)}</p>
+          <p className="outlet-tip__line num">
+            {t('outlet.took', { kind: t(OUTLET_KIND_KEY[tipKind]), flow: withUnit(fmtM3s(result.nodes[tipNode.id]?.to_collector_lps ?? 0), t('unit.m3s')) })}
+          </p>
+          {tipKind === 'collector' && (
+            <p className="outlet-tip__note">
+              {t('outlet.assumed')} <AssumedBadge />
+            </p>
+          )}
+        </div>
+      )}
+      {showZoomHint && (
+        <div className="zoom-hint-anchor">
+          <button type="button" className="zoom-hint" onClick={zoomToFlow} data-testid="zoom-hint">
+            <ZoomIn size={14} strokeWidth={1.75} aria-hidden="true" />
+            {t('map.zoomHint')}
+          </button>
+        </div>
       )}
       <div className="map-controls">
         <button type="button" className="btn-icon" aria-label={t('map.zoomIn')} onClick={() => map?.zoomIn()}>
