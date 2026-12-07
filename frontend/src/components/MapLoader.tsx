@@ -7,6 +7,8 @@ const FLOW_MS = 1600;
 interface MapLoaderProps {
   /** First frame drawn: fade out and stop blocking the map. */
   done: boolean;
+  /** "Загружаем район: Алмалинский район…" after a switch; the generic line otherwise. */
+  text?: string;
 }
 
 /**
@@ -14,7 +16,7 @@ interface MapLoaderProps {
  * the free map area. It also covers the map, so nothing on it can be clicked before it is drawn.
  * The phase follows the page clock, so the shell → page remount does not restart the line.
  */
-export function MapLoader({ done }: MapLoaderProps) {
+export function MapLoader({ done, text }: MapLoaderProps) {
   const { t } = useI18n();
   const [phase] = useState(() => Math.round(performance.now() % FLOW_MS));
   return (
@@ -23,7 +25,7 @@ export function MapLoader({ done }: MapLoaderProps) {
         <span className="map-loader__track" aria-hidden="true">
           <span className="map-loader__flow" style={{ animationDuration: `${FLOW_MS}ms`, animationDelay: `-${phase}ms` }} />
         </span>
-        <span className="map-loader__text">{t('map.loadingArea')}</span>
+        <span className="map-loader__text">{text ?? t('map.loadingArea')}</span>
       </div>
     </div>
   );

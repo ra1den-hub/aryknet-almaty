@@ -1,20 +1,25 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { Totals } from '../engine/types';
+import type { DrainBreakdown, Totals } from '../engine/types';
 import { useI18n } from '../i18n/i18n';
 import { useCountUp } from '../hooks/useCountUp';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useReducedMotion } from '../hooks/useMediaQuery';
 import { fmtNum, withUnit } from '../lib/format';
+import { RunoffBreakdown } from './RunoffBreakdown';
 
 const COUNT_MS = 900;
 const DELTA_MS = 2400;
 const ANNOUNCE_DEBOUNCE_MS = 600;
+/** Six digits ("106 158 м³", a whole district) do not fit the stat size in a third of the panel. */
+const LONG_NUMBER = 100_000;
 
 interface TotalsPanelProps {
   totals: Totals;
   zones: number;
   pending: boolean;
   hideTitle?: boolean;
+  /** Area with outlets (DESIGN.md §10.3): the split replaces the two-part balance bar. */
+  breakdown?: DrainBreakdown | null;
 }
 
 function Tile({ label, value, accent, testId, delta }: { label: string; value: number; accent: 'neutral' | 'water' | 'flood'; testId: string; delta?: number | null }) {
@@ -25,7 +30,7 @@ function Tile({ label, value, accent, testId, delta }: { label: string; value: n
     <div className={`tile is-${accent} ${accent === 'flood' && value > 0.5 ? 'has-value' : ''}`} data-testid={testId}>
       <span className="tile__label">{label}</span>
       <span className="tile__value">
-        <span className="tile__num num">{fmtNum(shown)}</span>
+        <span className={`tile__num num ${value >= LONG_NUMBER ? 'is-long' : ''}`}>{fmtNum(shown)}</span>
         <span className="unit">{t('unit.m3')}</span>
       </span>
       {delta ? (
@@ -37,7 +42,7 @@ function Tile({ label, value, accent, testId, delta }: { label: string; value: n
   );
 }
 
-export function TotalsPanel({ totals, zones, pending, hideTitle }: TotalsPanelProps) {
+export function TotalsPanel({ totals, zones, pending, hideTitle, breakdown = null }: TotalsPanelProps) {
   const { t } = useI18n();
   const headingId = useId();
   const [delta, setDelta] = useState<number | null>(null);
@@ -64,18 +69,22 @@ export function TotalsPanel({ totals, zones, pending, hideTitle }: TotalsPanelPr
       </h2>
       <div className={`tiles ${pending ? 'is-pending' : ''}`}>
         <Tile label={t('totals.runoff')} value={totals.runoff_m3} accent="neutral" testId="total-runoff" />
-        <Tile label={t('totals.collector')} value={totals.to_collector_m3} accent="water" testId="total-collector" />
+        <Tile label={t(breakdown ? 'totals.drained' : 'totals.collector')} value={totals.to_collector_m3} accent="water" testId="total-collector" />
         <Tile label={t('totals.ponded')} value={totals.ponded_m3} accent="flood" testId="total-ponded" delta={delta} />
       </div>
-      <div className="balance" aria-hidden="true">
-        <div className="balance__bar">
-          <span className="balance__collector" style={{ flexGrow: collectorShare }} />
-          <span className="balance__ponded" style={{ flexGrow: pondedShare }} />
+      {breakdown ? (
+        <RunoffBreakdown breakdown={breakdown} pending={pending} />
+      ) : (
+        <div className="balance" aria-hidden="true">
+          <div className="balance__bar">
+            <span className="balance__collector" style={{ flexGrow: collectorShare }} />
+            <span className="balance__ponded" style={{ flexGrow: pondedShare }} />
+          </div>
+          <span className="balance__text num">
+            {t('totals.balance', { collector: fmtNum(collectorShare * 100), ponded: fmtNum(pondedShare * 100) })}
+          </span>
         </div>
-        <span className="balance__text num">
-          {t('totals.balance', { collector: fmtNum(collectorShare * 100), ponded: fmtNum(pondedShare * 100) })}
-        </span>
-      </div>
+      )}
       <p className="visually-hidden" aria-live="polite">
         {announcement}
       </p>

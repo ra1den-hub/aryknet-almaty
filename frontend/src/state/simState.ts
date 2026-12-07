@@ -36,6 +36,11 @@ const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(mi
 /** Kills float noise from slider steps (0.1 + 0.2 …). */
 const snap = (v: number, step: number) => Math.round(v / step) * step;
 
+/** Rain as the slider holds it: whole mm/h within the range. */
+export const normalizeRain = (value: number): number => clamp(Math.round(value), RAIN_RANGE.min, RAIN_RANGE.max);
+/** Duration on the slider's 5-minute steps within the range. */
+export const normalizeDuration = (value: number): number => clamp(snap(value, DURATION_RANGE.step), DURATION_RANGE.min, DURATION_RANGE.max);
+
 export function initialSimState(params: RuntimeParams): SimState {
   return {
     rain: params.default_rain_mm_h,
@@ -49,9 +54,9 @@ export function initialSimState(params: RuntimeParams): SimState {
 export function simReducer(state: SimState, action: SimAction): SimState {
   switch (action.type) {
     case 'setRain':
-      return { ...state, rain: clamp(Math.round(action.value), RAIN_RANGE.min, RAIN_RANGE.max), scenarioId: null };
+      return { ...state, rain: normalizeRain(action.value), scenarioId: null };
     case 'setDuration':
-      return { ...state, duration: clamp(snap(action.value, DURATION_RANGE.step), DURATION_RANGE.min, DURATION_RANGE.max), scenarioId: null };
+      return { ...state, duration: normalizeDuration(action.value), scenarioId: null };
     case 'setClog': {
       const value = Number(clamp(action.value, 0, 1).toFixed(4));
       return { ...state, clog: { ...state.clog, [action.edgeId]: value }, scenarioId: null };

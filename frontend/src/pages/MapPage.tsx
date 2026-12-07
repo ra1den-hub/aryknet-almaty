@@ -1,21 +1,24 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { Layers, MapPin, TriangleAlert, X } from 'lucide-react';
 import type { PaddingOptions } from 'maplibre-gl';
-import { loadDataset } from '../data/dataset';
+import { areaFromSearch, areaHref, JURY_AREA } from '../data/areas';
+import { loadDataset, RUNTIME_PARAMS } from '../data/dataset';
 import type { Dataset } from '../data/types';
-import { run } from '../engine/graphEngine';
+import { drainBreakdown, run } from '../engine/graphEngine';
 import type { LonLat, Recommendation, Zone } from '../engine/types';
 import { useI18n } from '../i18n/i18n';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useElementHeight } from '../hooks/useElementHeight';
 import { useIsMobile, useIsTablet, useMediaQuery, useReducedMotion } from '../hooks/useMediaQuery';
 import { fmtNum } from '../lib/format';
+import { navigate, useLocation } from '../lib/router';
 import type { MapHandle, PhotoPin } from '../map/MapView';
-import { initialSimState, simReducer, toSimInput } from '../state/simState';
+import { initialSimState, normalizeDuration, normalizeRain, simReducer, toSimInput, type SimState } from '../state/simState';
 import { clogStory, storyPoints } from '../state/clogStory';
 import { useJuryScenario } from '../state/useJuryScenario';
+import { AreaSwitcher, areaTitle, requestFocusAfterSwitch } from '../components/AreaSwitcher';
 import { BottomSheet, snapHeight, type SheetSnap } from '../components/BottomSheet';
-import { JuryButton } from '../components/JuryButton';
+import { JuryButton, JuryElsewhere } from '../components/JuryButton';
 import { JuryCaption } from '../components/JuryCaption';
 import { MapLoader } from '../components/MapLoader';
 import { MapShell, sheetPeekStyle } from '../components/MapShell';
@@ -31,47 +34,170 @@ import { TotalsPanel } from '../components/TotalsPanel';
 import { useToast } from '../components/Toasts';
 import { arykStreet } from '../lib/labels';
 import type { PhotoPinState } from '../photo/PhotoPanel';
-import { photoFrame } from '../photo/place';
+import { photoFrame, snapToAryk } from '../photo/place';
 
 // MapLibre (1.1 MB) is its own chunk: the panels work while it is still on the way (see map/preload.ts).
 const MapView = lazy(() => import('../map/MapView').then((m) => ({ default: m.MapView })));
 // The photo check is its own chunk, loaded on the first open (or on hover of its button).
 const PhotoPanel = lazy(() => import('../photo/PhotoPanel'));
 
-type LoadState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; dataset: Dataset };
+type LoadState =
+  | { status: 'loading'; area: string }
+  | { status: 'error'; area: string; message: string }
+  | { status: 'ready'; area: string; dataset: Dataset };
 
+/** Rain and duration: the only state that survives an area switch (DESIGN.md §10.1). */
+interface Weather {
+  rain: number;
+  duration: number;
+}
+
+/** A photo's clog to apply once its area has opened (architecture §18.7). */
+interface PhotoHandoff {
+  area: string;
+  edgeId: string | null;
+  k: number;
+  at: LonLat;
+}
+
+/**
+ * The map page of one area at a time (`/map?area=`). Switching areas remounts the page for the
+ * new area: clogs, the selection and the photo point belong to the area's edges and are dropped;
+ * rain and duration carry over. While an area loads, the top bar, the switcher and the rain
+ * controls stay on screen; the map area shows the loader, or the error with a retry.
+ */
 export default function MapPage() {
-  const { t } = useI18n();
-  const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const { t, lang } = useI18n();
+  const toast = useToast();
+  const { search } = useLocation();
+  const area = areaFromSearch(search);
+  const [weather, setWeather] = useState<Weather>({ rain: RUNTIME_PARAMS.default_rain_mm_h, duration: RUNTIME_PARAMS.default_duration_min });
+  const [state, setState] = useState<LoadState>({ status: 'loading', area });
   const [attempt, setAttempt] = useState(0);
+  const [handoff, setHandoff] = useState<PhotoHandoff | null>(null);
+  /** The open area has clogs set: a switch drops them, and says so. */
+  const hasClogs = useRef(false);
+  const weatherRef = useRef(weather);
+  weatherRef.current = weather;
+  const shownArea = useRef(area);
+  /** Not the first area of the visit: the loader names it and the arrival is announced. */
+  const [switched, setSwitched] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    setState({ status: 'loading' });
-    loadDataset()
-      .then((dataset) => !cancelled && setState({ status: 'ready', dataset }))
-      .catch((error: unknown) => !cancelled && setState({ status: 'error', message: error instanceof Error ? error.message : String(error) }));
+    setState({ status: 'loading', area });
+    loadDataset(area)
+      .then((dataset) => !cancelled && setState({ status: 'ready', area, dataset }))
+      .catch((error: unknown) => !cancelled && setState({ status: 'error', area, message: error instanceof Error ? error.message : String(error) }));
     return () => {
       cancelled = true;
     };
-  }, [attempt]);
+  }, [area, attempt]);
 
-  if (state.status === 'ready') return <MapScreen dataset={state.dataset} />;
-  if (state.status === 'loading') return <MapShell />;
+  // the address changed area (switcher, neighbour label, photo, Back): say what was dropped
+  useEffect(() => {
+    if (shownArea.current === area) return;
+    shownArea.current = area;
+    setSwitched(true);
+    const { rain, duration } = weatherRef.current;
+    if (hasClogs.current) toast(t('area.switched', { rain, duration }));
+    hasClogs.current = false;
+    // a photo's clog is meant for its own area only: leaving for another one drops it
+    setHandoff((h) => (h && h.area !== area ? null : h));
+  }, [area, toast, t]);
+
+  const onClogs = useCallback((any: boolean) => {
+    hasClogs.current = any;
+  }, []);
+
+  const openArea = useCallback((next: string, photo: PhotoHandoff | null = null) => {
+    setHandoff(photo);
+    navigate(areaHref(next), { scroll: false });
+  }, []);
+
+  const consumeHandoff = useCallback(() => setHandoff(null), []);
+
+  if (state.status === 'ready' && state.area === area) {
+    return (
+      <MapScreen
+        key={area}
+        dataset={state.dataset}
+        weather={weather}
+        onWeather={setWeather}
+        onClogs={onClogs}
+        onOpenArea={openArea}
+        handoff={handoff?.area === area ? handoff : null}
+        onHandoffDone={consumeHandoff}
+        announce={switched ? t('area.opened', { title: areaTitle(area, lang) }) : null}
+      />
+    );
+  }
+  const error = state.status === 'error' && state.area === area ? state.message : null;
   return (
-    <div className="map-page">
-      <TopBar mock={false} compact={false} />
-      <div className="map-status" role="alert">
-        <p className="map-status__error">
-          <TriangleAlert size={20} strokeWidth={1.75} aria-hidden="true" />
-          {t('map.error')}
-        </p>
-        <p className="map-status__detail">{state.message}</p>
-        <button type="button" className="btn btn-secondary" onClick={() => setAttempt((n) => n + 1)}>
-          {t('map.retry')}
-        </button>
-      </div>
+    <AreaLoading
+      area={area}
+      named={switched}
+      weather={weather}
+      onWeather={setWeather}
+      error={error}
+      onRetry={() => setAttempt((n) => n + 1)}
+    />
+  );
+}
+
+/**
+ * An area on its way (DESIGN.md §10.1): the real top bar and switcher, the rain controls working,
+ * the rest as skeletons; the map area shows the loader with the area's name — or the error with a
+ * retry. Never the dev mock.
+ */
+function AreaLoading({
+  area,
+  named,
+  weather,
+  onWeather,
+  error,
+  onRetry,
+}: {
+  area: string;
+  named: boolean;
+  weather: Weather;
+  onWeather: (w: Weather) => void;
+  error: string | null;
+  onRetry: () => void;
+}) {
+  const { t, lang } = useI18n();
+  const mobile = useIsMobile();
+  const text = named ? t('map.loadingNamed', { title: areaTitle(area, lang) }) : undefined;
+  const status: ReactNode = error !== null && (
+    <div className="map-status" role="alert" data-testid="area-error">
+      <p className="map-status__error">
+        <TriangleAlert size={20} strokeWidth={1.75} aria-hidden="true" />
+        {t('area.error')}
+      </p>
+      <p className="map-status__detail">{error}</p>
+      <button type="button" className="btn btn-secondary" onClick={onRetry} data-testid="area-retry">
+        {t('map.retry')}
+      </button>
     </div>
+  );
+  const rain = (
+    <RainPanel
+      rain={weather.rain}
+      duration={weather.duration}
+      presets={RUNTIME_PARAMS.rain_presets_mm_h}
+      onRain={(value) => onWeather({ ...weather, rain: normalizeRain(value) })}
+      onDuration={(value) => onWeather({ ...weather, duration: normalizeDuration(value) })}
+    />
+  );
+  return (
+    <MapShell area={area} loaderText={text} panel={mobile ? null : (
+      <>
+        <AreaSwitcher current={area} />
+        {rain}
+      </>
+    )} busy={error === null}>
+      {status}
+    </MapShell>
   );
 }
 
@@ -102,10 +228,27 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement ? target.type !== 'range' : target instanceof HTMLTextAreaElement;
 }
 
-function MapScreen({ dataset }: { dataset: Dataset }) {
+interface MapScreenProps {
+  dataset: Dataset;
+  /** Rain and duration carried over from the previous area. */
+  weather: Weather;
+  onWeather: (weather: Weather) => void;
+  /** Whether the user has clogs set in this area (an area switch drops them). */
+  onClogs: (any: boolean) => void;
+  onOpenArea: (area: string, photo?: PhotoHandoff | null) => void;
+  /** A photo's clog to apply on arrival (it was taken in this area). */
+  handoff: PhotoHandoff | null;
+  onHandoffDone: () => void;
+  /** "Открыт Алмалинский район", said once the map is drawn after a switch. */
+  announce: string | null;
+}
+
+function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, onHandoffDone, announce }: MapScreenProps) {
   const { t, lang } = useI18n();
   const toast = useToast();
-  const { graph, params } = dataset;
+  const { graph, params, traits } = dataset;
+  const juryHere = dataset.area === JURY_AREA || dataset.isMock;
+  const titleOf = useCallback((area: string) => areaTitle(area, lang), [lang]);
   const mobile = useIsMobile();
   const tablet = useIsTablet();
   const shortScreen = useMediaQuery('(max-height: 719.98px)');
@@ -114,7 +257,9 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
   const reducedMotion = useReducedMotion();
   const mapRef = useRef<MapHandle>(null);
 
-  const [sim, dispatch] = useReducer(simReducer, params, initialSimState);
+  const [sim, dispatch] = useReducer(simReducer, params, (p): SimState => ({ ...initialSimState(p), rain: weather.rain, duration: weather.duration }));
+  useEffect(() => onWeather({ rain: sim.rain, duration: sim.duration }), [sim.rain, sim.duration, onWeather]);
+  useEffect(() => onClogs(Object.values(sim.clog).some((k) => k > 0)), [sim.clog, onClogs]);
   // Panels work from the first render; until the network is drawn the loader covers the map
   // (no clicks into an empty canvas) and the jury scenario waits for it (fallback: BOOT_MAX_MS).
   const [mapReady, setMapReady] = useState(false);
@@ -174,6 +319,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
   const input = useMemo(() => toSimInput(sim), [sim.rain, sim.duration, sim.clog]);
   const debounced = useDebouncedValue(input, jury.running ? 0 : DEBOUNCE_MS);
   const result = useMemo(() => run(graph, params, debounced), [graph, params, debounced]);
+  const breakdown = useMemo(() => (traits.drains ? drainBreakdown(graph, result) : null), [traits.drains, graph, result]);
   const pending = input !== debounced;
 
   const selectedEdgeId = sim.selection?.type === 'edge' ? sim.selection.id : null;
@@ -294,9 +440,32 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
 
   const undoPhotoClog = useCallback((edgeId: string) => dispatch({ type: 'resetClog', edgeId }), []);
 
-  // a photo outside the pilot area: show it on the city map
+  const applyPhotoElsewhere = useCallback(
+    (area: string, edgeId: string | null, k: number, at: LonLat) => onOpenArea(area, { area, edgeId, k, at }),
+    [onOpenArea],
+  );
+
+  // arrived from another area with a photo's clog: apply it here (architecture §18.7)
+  const handoffDone = useRef(false);
   useEffect(() => {
-    if (photoPin?.kind === 'city') mapRef.current?.flyTo(photoPin.at, { zoom: PHOTO_CITY_ZOOM });
+    if (!handoff || handoffDone.current) return;
+    handoffDone.current = true;
+    onHandoffDone();
+    const edgeId = handoff.edgeId && graph.arykById.has(handoff.edgeId) ? handoff.edgeId : (snapToAryk(graph, handoff.at)?.edgeId ?? null);
+    if (!edgeId) {
+      toast(t('photo.handoff.none'), 'error');
+      mapRef.current?.flyTo(handoff.at, { zoom: PHOTO_POINT_ZOOM });
+      return;
+    }
+    dispatch({ type: 'setClog', edgeId, value: handoff.k });
+    toast(t('photo.applied.toast', { pct: fmtNum(handoff.k * 100), street: arykStreet(graph, edgeId, lang) }));
+    const points = photoFrame(dataset, { ...simRef.current, clog: {} }, edgeId, handoff.k, handoff.at);
+    mapRef.current?.fitPoints(points, mobile ? { padding: homePadding } : {});
+  }, [handoff, onHandoffDone, graph, toast, t, lang, dataset, mobile, homePadding]);
+
+  // a photo outside this area: show it on the city map
+  useEffect(() => {
+    if (photoPin?.kind === 'city' || photoPin?.kind === 'other') mapRef.current?.flyTo(photoPin.at, { zoom: PHOTO_CITY_ZOOM });
   }, [photoPin?.kind, photoPin?.at]);
 
   const selectZone = useCallback(
@@ -340,7 +509,17 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
     [graph, mobile, lang],
   );
 
+  /** DESIGN.md §10.1: the jury scenario lives in the pilot; elsewhere J and the button open it there. */
+  const openJuryArea = useCallback(() => {
+    requestFocusAfterSwitch('jury');
+    onOpenArea(JURY_AREA);
+  }, [onOpenArea]);
+
   const startJury = useCallback(() => {
+    if (!juryHere) {
+      openJuryArea();
+      return;
+    }
     if (!jury.available) {
       toast(t('jury.unavailable'), 'error');
       return;
@@ -348,7 +527,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
     // The scenario drives the camera: started before the first frame, it would play without it.
     if (mapReady) jury.start();
     else setJuryQueued(true);
-  }, [jury, toast, t, mapReady]);
+  }, [jury, toast, t, mapReady, juryHere, openJuryArea]);
 
   useEffect(() => {
     if (!mapReady || !juryQueued) return;
@@ -419,8 +598,25 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       disabled={locked}
     />
   );
-  const juryButton = <JuryButton running={jury.running} waiting={juryQueued} progress={jury.progress} onStart={startJury} onStop={jury.stop} />;
-  const totals = <TotalsPanel totals={result.totals} zones={result.zones.length} pending={pending} hideTitle={mobile} />;
+  const juryButton = juryHere ? (
+    <JuryButton running={jury.running} waiting={juryQueued} progress={jury.progress} onStart={startJury} onStop={jury.stop} />
+  ) : (
+    <JuryElsewhere title={titleOf(JURY_AREA)} onOpen={openJuryArea} />
+  );
+  const totals = <TotalsPanel totals={result.totals} zones={result.zones.length} pending={pending} hideTitle={mobile} breakdown={breakdown} />;
+  const legendDrains = traits.drains ? traits : null;
+  const [switcherFocus, setSwitcherFocus] = useState(0);
+  const switcher = <AreaSwitcher current={dataset.area} final focusSignal={switcherFocus} />;
+  const openAreaMenu = () => {
+    setSnap('half');
+    setMobileTab('rain');
+    setSwitcherFocus((n) => n + 1);
+  };
+  const liveArea = (
+    <p className="visually-hidden" aria-live="polite" data-testid="area-announce">
+      {announce && mapReady ? announce : ''}
+    </p>
+  );
   const segmentCard = selectedAryk ? (
     <SegmentCard
       aryk={selectedAryk}
@@ -467,10 +663,12 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
         compactAttribution={mobile || rightOpen || narrowDesktop}
         onPickPoint={picking ? onPickPoint : null}
         photoPin={photoPin}
+        areaTitle={titleOf}
+        onOpenArea={onOpenArea}
       />
     </Suspense>
   );
-  const loader = <MapLoader done={mapReady} />;
+  const loader = <MapLoader done={mapReady} text={announce ? t('map.loadingNamed', { title: titleOf(dataset.area) }) : undefined} />;
 
   const topBarPhoto = { expanded: photoVisible, controls: PHOTO_PANEL_ID, onClick: togglePhoto, buttonRef: photoButtonRef };
   const photoPanel = photoOpen ? (
@@ -488,6 +686,8 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
           onPoint={setPointFromUser}
           onPin={onPhotoPin}
           onApply={applyPhotoClog}
+          onApplyElsewhere={applyPhotoElsewhere}
+          areaTitle={titleOf}
           onUndo={undoPhotoClog}
           onClose={closePhoto}
         />
@@ -518,7 +718,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
     ];
     return (
       <div className={`map-page is-mobile ${locked ? 'is-locked' : ''}`} style={sheetPeekStyle}>
-        <TopBar mock={dataset.isMock} compact photo={topBarPhoto} />
+        <TopBar mock={dataset.isMock} compact photo={topBarPhoto} area={dataset.area} onAreaMenu={openAreaMenu} />
         <main className="map-main">
         <div className="legend-popover-anchor" style={{ bottom: snapHeight(snap === 'full' ? 'half' : snap, viewportH) + GAP }}>
           <button type="button" className="btn btn-secondary btn-sm" aria-expanded={legendOpen} onClick={() => setLegendOpen((v) => !v)} data-testid="legend-button">
@@ -530,7 +730,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
               <button type="button" className="btn-icon btn-icon--sm legend-popover__close" aria-label={t('toast.close')} onClick={() => setLegendOpen(false)}>
                 <X size={16} strokeWidth={1.75} aria-hidden="true" />
               </button>
-              <Legend embedded />
+              <Legend embedded drains={legendDrains} />
             </div>
           )}
         </div>
@@ -569,6 +769,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
           <div className="sheet-content" role="tabpanel">
             {mobileTab === 'rain' && (
               <div className="stack-20">
+                {switcher}
                 {rainPanel}
                 {scenarioChips}
               </div>
@@ -577,7 +778,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
               <div className="stack-20">
                 {totals}
                 <ResultTabs {...tabsProps} only="zones" />
-                <Disclaimer />
+                <Disclaimer drains={legendDrains} />
               </div>
             )}
             {mobileTab === 'advice' && (
@@ -596,6 +797,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
         {photoPanel}
         {loader}
         {map}
+        {liveArea}
         </main>
       </div>
     );
@@ -606,9 +808,11 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       className={`map-page ${tablet ? 'is-tablet' : ''} ${locked ? 'is-locked' : ''} ${rightOpen ? 'has-card' : ''}`}
       style={{ ['--caption-bottom' as string]: `${captionBottom}px` }}
     >
-      <TopBar mock={dataset.isMock} compact={tablet} photo={topBarPhoto} />
+      <TopBar mock={dataset.isMock} compact={tablet} photo={topBarPhoto} area={dataset.area} />
       <main className="map-main">
-      <aside className="panel" aria-label={t('panel.aria')}>
+      {/* an area with outlets adds the runoff split: the panel scrolls rather than squeezing the lists away */}
+      <aside className={`panel ${traits.drains ? 'is-scrollable' : ''}`} aria-label={t('panel.aria')}>
+        {switcher}
         {rainPanel}
         {scenarioChips}
         <div className="panel__jury">{juryButton}</div>
@@ -618,7 +822,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       {segmentCard && cardOpen && <div className="card-anchor">{segmentCard}</div>}
       {photoPanel}
       <div className="legend-anchor" ref={setLegendAnchor}>
-        <Legend defaultOpen={false} />
+        <Legend defaultOpen={false} drains={legendDrains} />
       </div>
       <div className="chat-anchor">
         <ChatStub />
@@ -631,6 +835,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       {loader}
       {/* Last in the DOM: Tab reaches the panel before the map; stacking is set by z-index. */}
       {map}
+      {liveArea}
       </main>
     </div>
   );
