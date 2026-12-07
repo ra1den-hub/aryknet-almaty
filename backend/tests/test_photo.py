@@ -517,6 +517,98 @@ def test_daily_limit_env_parsing():
             daily_limit_from_env(bad)
 
 
+# ------------------------------------------------------------------ uploads: slots and timeout (SEC-02)
+
+
+def test_429_busy_when_all_upload_slots_are_taken(client, fake):
+    taken = 0
+    while photo_limiter.enter_upload():
+        taken += 1
+    assert taken == photo_limiter.max_uploads == 8
+    try:
+        r = post_photo(client, jpeg_bytes(), headers={"Origin": ORIGIN})
+    finally:
+        for _ in range(taken):
+            photo_limiter.leave_upload()
+    assert r.status_code == 429
+    assert r.json() == {"detail": "busy"}
+    assert r.headers["retry-after"] == "5"
+    assert fake.calls == []
+    assert post_photo(client, jpeg_bytes()).status_code == 200  # slots are free again
+
+
+@pytest.mark.parametrize(("kwargs", "status"), [
+    ({}, 200),                                     # read, analysed
+    ({"consent": "false"}, 422),                   # read, refused after reading
+    ({"photo": b"x" * (MAX_PHOTO_BYTES + 1)}, 413),  # reading stopped part-way
+])
+def test_upload_slot_is_released_after_every_outcome(client, kwargs, status):
+    photo = kwargs.pop("photo", jpeg_bytes())
+    for _ in range(photo_limiter.max_uploads + 2):  # more requests than slots: a leak would turn into 429
+        photo_limiter.reset()
+        assert post_photo(client, photo, **kwargs).status_code == status
+    assert photo_limiter.enter_upload()
+    photo_limiter.leave_upload()
+
+
+def _multipart_head(boundary: bytes) -> bytes:
+    return (b"--" + boundary + b'\r\nContent-Disposition: form-data; name="consent"\r\n\r\ntrue\r\n'
+            b"--" + boundary + b'\r\nContent-Disposition: form-data; name="photo"; filename="a.jpg"\r\n'
+            b"Content-Type: image/jpeg\r\n\r\n" + jpeg_bytes()[:100])
+
+
+def _asgi_post_with_stalled_body(timeout_s: float) -> tuple[int, dict, float]:
+    """POST /analyze-photo straight through ASGI: the first chunk arrives, then the client goes silent."""
+    import asyncio
+    import time
+
+    boundary = b"stall"
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
+             "scheme": "http", "path": "/analyze-photo", "raw_path": b"/analyze-photo", "query_string": b"",
+             "root_path": "", "client": ("203.0.113.9", 5000), "server": ("testserver", 80),
+             "headers": [(b"host", b"testserver"), (b"origin", ORIGIN.encode()),
+                         (b"content-type", b"multipart/form-data; boundary=" + boundary)]}
+    sent: list[dict] = []
+    chunks = [{"type": "http.request", "body": _multipart_head(boundary), "more_body": True}]
+
+    async def receive():
+        if chunks:
+            return chunks.pop(0)
+        await asyncio.sleep(3600)  # the rest never comes (cancelled by the server's timeout)
+
+    async def send(message):
+        sent.append(message)
+
+    async def run():
+        await app(scope, receive, send)
+
+    start = time.monotonic()
+    asyncio.run(asyncio.wait_for(run(), timeout_s + 5))
+    elapsed = time.monotonic() - start
+    start_msg = next(m for m in sent if m["type"] == "http.response.start")
+    body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    headers = {k.decode(): v.decode() for k, v in start_msg["headers"]}
+    return start_msg["status"], {"body": json.loads(body), "headers": headers}, elapsed
+
+
+def test_408_when_the_body_does_not_arrive_in_time(fake, monkeypatch):
+    assert main.UPLOAD_TIMEOUT_S == 20.0
+    monkeypatch.setattr(main, "UPLOAD_TIMEOUT_S", 0.3)
+    photo_limiter.reset()
+    app.dependency_overrides[get_photo_analyzer] = lambda: photo_ai.ClaudePhotoAnalyzer(fake)  # type: ignore[arg-type]
+    try:
+        status, resp, elapsed = _asgi_post_with_stalled_body(0.3)
+    finally:
+        app.dependency_overrides.pop(get_photo_analyzer, None)
+    assert status == 408
+    assert resp["body"] == {"detail": "upload_timeout"}
+    assert resp["headers"]["access-control-allow-origin"] == ORIGIN  # the frontend can read it
+    assert elapsed < 3
+    assert fake.calls == []
+    assert photo_limiter.enter_upload()  # the slot was given back
+    photo_limiter.reset()
+
+
 # ------------------------------------------------------------------ 502
 
 

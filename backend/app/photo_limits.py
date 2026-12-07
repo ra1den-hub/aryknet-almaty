@@ -1,4 +1,5 @@
-"""In-memory limits for /analyze-photo: per-IP rate, a daily budget of Claude calls, and concurrency.
+"""In-memory limits for /analyze-photo: per-IP rate, a daily budget of Claude calls, concurrent uploads
+and concurrent analyses.
 
 State lives in this process only: it resets on restart and is not shared between workers (run one
 uvicorn worker, or move this to Redis before scaling out).
@@ -19,6 +20,9 @@ WINDOW_S = 60.0
 MAX_TRACKED_IPS = 10_000
 DEFAULT_DAILY_LIMIT = 200
 MAX_CONCURRENT = 4
+# Bodies being read at once (SEC-02): each may hold up to 8 MiB in memory, and a slow client must not be
+# able to open unlimited reads. Checked before the form is read; the analysis slots above come later.
+MAX_UPLOADS = 8
 
 
 def daily_limit_from_env(value: str | None) -> int:
@@ -40,6 +44,7 @@ class PhotoLimiter:
         per_minute: int = PER_IP_PER_MINUTE,
         daily_limit: int | None = None,
         max_concurrent: int = MAX_CONCURRENT,
+        max_uploads: int = MAX_UPLOADS,
         clock: Callable[[], float] = time.monotonic,
         today: Callable[[], dt.date] = lambda: dt.datetime.now(dt.UTC).date(),
     ) -> None:
@@ -47,6 +52,7 @@ class PhotoLimiter:
         self.daily_limit = (daily_limit if daily_limit is not None
                             else daily_limit_from_env(os.environ.get("ARYKNET_PHOTO_DAILY_LIMIT")))
         self.max_concurrent = max_concurrent
+        self.max_uploads = max_uploads
         self._clock = clock
         self._today = today
         self._lock = threading.Lock()
@@ -54,6 +60,7 @@ class PhotoLimiter:
         self._day = today()
         self._used_today = 0
         self._in_flight = 0
+        self._uploads = 0
 
     def reset(self) -> None:
         with self._lock:
@@ -61,6 +68,7 @@ class PhotoLimiter:
             self._day = self._today()
             self._used_today = 0
             self._in_flight = 0
+            self._uploads = 0
 
     def hit_ip(self, ip: str) -> int:
         """Count one request from ip. Returns 0 if allowed, else seconds until a slot frees up."""
@@ -104,3 +112,15 @@ class PhotoLimiter:
     def leave(self) -> None:
         with self._lock:
             self._in_flight = max(0, self._in_flight - 1)
+
+    def enter_upload(self) -> bool:
+        """Take one of the upload slots (False -> 429 busy). Release with leave_upload() in a finally."""
+        with self._lock:
+            if self._uploads >= self.max_uploads:
+                return False
+            self._uploads += 1
+            return True
+
+    def leave_upload(self) -> None:
+        with self._lock:
+            self._uploads = max(0, self._uploads - 1)

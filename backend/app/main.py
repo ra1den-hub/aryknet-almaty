@@ -5,6 +5,7 @@ Run: cd backend && uv run uvicorn app.main:app --port 8000
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -45,6 +46,9 @@ PHOTO_PATH = "/analyze-photo"
 # The photo itself may be MAX_PHOTO_BYTES (8 MiB); the rest is room for the multipart envelope and fields.
 PHOTO_MAX_BODY_BYTES = MAX_PHOTO_BYTES + 64 * 1024
 PHOTO_TOO_LARGE = "photo_too_large"
+# The whole multipart body must arrive within this many seconds (SEC-02: a slow client would otherwise hold
+# an upload slot and its buffer indefinitely). 8 MiB in 20 s needs ~3.4 Mbit/s; the frontend sends <= 8 MiB.
+UPLOAD_TIMEOUT_S = 20.0
 PHOTO_FIELDS = {
     "photo": FieldSpec(MAX_PHOTO_BYTES, is_file=True),
     "lat": FieldSpec(32),
@@ -280,10 +284,11 @@ def _parse_coord(raw: bytes, name: str, low: float, high: float) -> float | JSON
     response_model=PhotoAnalysisResponse,
     responses={
         403: {"description": "Origin header present but not allowed (CSRF guard)"},
+        408: {"description": "upload_timeout: the body did not arrive within 20 s"},
         413: {"description": "photo over 8 MiB: {\"detail\": \"photo_too_large\"}"},
         415: {"description": "not a JPEG/PNG/WebP image: {\"detail\": \"unsupported_image\"}"},
         422: {"description": "no consent, bad coordinates, missing photo or malformed form"},
-        429: {"description": "rate_limited | busy | daily_limit_reached, with Retry-After"},
+        429: {"description": "rate_limited | busy (uploads or analyses) | daily_limit_reached, with Retry-After"},
         502: {"description": "photo_ai_upstream_error | photo_ai_refused | photo_ai_bad_output"},
         503: {"description": "photo_ai_unavailable: neither ANTHROPIC_API_KEY nor ARYKNET_ANTHROPIC_API_KEY is set"},
     },
@@ -308,13 +313,20 @@ async def analyze_photo(
     if wait:
         return _detail(429, "rate_limited", wait)
 
+    if not photo_limiter.enter_upload():
+        return _detail(429, "busy", 5)
     try:
-        form = await read_form(request.stream(), request.headers.get("content-type"), PHOTO_FIELDS,
-                               PHOTO_MAX_BODY_BYTES)
+        async with asyncio.timeout(UPLOAD_TIMEOUT_S):
+            form = await read_form(request.stream(), request.headers.get("content-type"), PHOTO_FIELDS,
+                                   PHOTO_MAX_BODY_BYTES)
+    except TimeoutError:
+        return _detail(408, "upload_timeout")
     except FormTooLarge:
         return _detail(413, PHOTO_TOO_LARGE)
     except FormError as exc:
         return _validation_error(["body"], str(exc), None)
+    finally:
+        photo_limiter.leave_upload()
 
     consent = form.get("consent")
     if consent is None or bytes(consent.data) != b"true":
