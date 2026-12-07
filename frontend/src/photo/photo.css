@@ -396,6 +396,10 @@
     flex-direction: column;
     gap: var(--s-2);
   }
+  .photo-manual__outcome {
+    /* not flush with the panel's edge after the scroll to it */
+    scroll-margin-block: var(--s-4);
+  }
   .photo-manual__head {
     display: flex;
     flex-wrap: wrap;

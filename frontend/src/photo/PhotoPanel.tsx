@@ -13,6 +13,7 @@ import { useI18n, type MessageKey } from '../i18n/i18n';
 import { useMediaQuery, useReducedMotion } from '../hooks/useMediaQuery';
 import { fmtNum, withUnit } from '../lib/format';
 import { arykStreet } from '../lib/labels';
+import { scrollBehavior } from '../lib/reveal';
 import { analyzePhoto, MANUAL_FALLBACK, PHOTO_API_URL, type PhotoErrorKind } from './api';
 import type { PhotoAnalysis } from './contract';
 import { checkPhotoFile, fileSizeParts, PHOTO_ACCEPT, type PhotoFileProblem } from './file';
@@ -136,7 +137,7 @@ export default function PhotoPanel(props: PhotoPanelProps) {
     const answer = answerRef.current;
     if (!answer) return;
     answer.querySelector<HTMLElement>('[data-focus-target]')?.focus({ preventScroll: true });
-    answer.scrollIntoView({ block: 'start', behavior: reducedMotion ? 'auto' : 'smooth' });
+    answer.scrollIntoView({ block: 'start', behavior: scrollBehavior(reducedMotion) });
   }, [check, reducedMotion]);
 
   // --- what is shown -----------------------------------------------------------------

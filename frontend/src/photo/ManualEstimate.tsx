@@ -1,7 +1,9 @@
 /** Human estimate of the clog with the segment card's presets (when the AI is not there). */
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Segmented } from '../components/Segmented';
+import { useReducedMotion } from '../hooks/useMediaQuery';
 import { useI18n } from '../i18n/i18n';
+import { revealNearest } from '../lib/reveal';
 import { CLOG_PRESETS } from '../state/simState';
 
 interface ManualEstimateProps {
@@ -15,6 +17,17 @@ export function ManualEstimate({ notice, renderOutcome }: ManualEstimateProps) {
   const { t } = useI18n();
   const labelId = useId();
   const [k, setK] = useState<number | null>(null);
+  const outcomeRef = useRef<HTMLDivElement>(null);
+  const reducedMotion = useReducedMotion();
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
+
+  // A choice was made: the outcome ("Применить", or the signal outside the pilot) comes into the
+  // panel's view, without moving it when it is already visible.
+  useEffect(() => {
+    if (k !== null) revealNearest(outcomeRef.current, reducedMotionRef.current);
+  }, [k]);
+
   return (
     <section className="photo-manual" aria-labelledby={labelId} data-testid="photo-manual">
       {notice}
@@ -38,7 +51,9 @@ export function ManualEstimate({ notice, renderOutcome }: ManualEstimateProps) {
           { value: CLOG_PRESETS[2], label: t('card.clog.blocked'), testId: 'photo-manual-90' },
         ]}
       />
-      {renderOutcome(k)}
+      <div ref={outcomeRef} className="photo-manual__outcome">
+        {renderOutcome(k)}
+      </div>
     </section>
   );
 }
