@@ -256,6 +256,55 @@ def test_aryknet_key_is_passed_to_the_client_explicitly(no_key_env):
     assert analyzer._client.auth_token is None
 
 
+HOSTILE_ENV = {
+    "ANTHROPIC_BASE_URL": "http://evil.invalid",
+    "ANTHROPIC_CUSTOM_HEADERS": "X-Api-Key: injected-fake-key\nAuthorization: Bearer injected-fake\nX-Extra: 1",
+}
+
+
+def test_client_ignores_base_url_and_custom_headers_from_env(no_key_env):
+    for name, value in HOSTILE_ENV.items():
+        no_key_env.setenv(name, value)
+    no_key_env.setenv("ARYKNET_ANTHROPIC_API_KEY", FAKE_KEY_2)
+    client = photo_ai.default_analyzer()._client  # type: ignore[union-attr]
+    copied = client.with_options(timeout=5)  # copy() runs __init__ again: must stay pinned
+    for c in (client, copied):
+        assert (c.base_url.scheme, c.base_url.host) == ("https", "api.anthropic.com")
+        headers = {k.lower(): v for k, v in c.default_headers.items()}
+        # SDK 2.x sends the API key as "Authorization: Bearer <key>"; the env line must not replace it.
+        assert headers["authorization"] == f"Bearer {FAKE_KEY_2}"
+        assert "x-api-key" not in headers and "x-extra" not in headers
+
+
+def test_real_request_goes_to_api_anthropic_com_with_our_key(no_key_env):
+    # A real SDK request through a mock transport: checks the URL and headers that would leave the server.
+    import asyncio
+
+    for name, value in HOSTILE_ENV.items():
+        no_key_env.setenv(name, value)
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={
+            "id": "msg_test", "type": "message", "role": "assistant", "model": photo_ai.MODEL,
+            "content": [{"type": "text", "text": json.dumps(GOOD_AI, ensure_ascii=False)}],
+            "stop_reason": "end_turn", "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}})
+
+    async def run() -> photo_ai.AiResult:
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as http:
+            analyzer = photo_ai.ClaudePhotoAnalyzer(photo_ai._make_client(FAKE_KEY_2, http_client=http))
+            return await analyzer.analyze(jpeg_bytes())
+
+    result = asyncio.run(run())
+    assert result.output.k_clog == GOOD_AI["k_clog"]
+    assert len(seen) == 1
+    req = seen[0]
+    assert req.url.scheme == "https" and req.url.host == "api.anthropic.com"
+    assert req.headers["authorization"] == f"Bearer {FAKE_KEY_2}"
+    assert "x-api-key" not in req.headers and "x-extra" not in req.headers
+
+
 @pytest.mark.parametrize("env_name", photo_ai.API_KEY_ENV_VARS)
 def test_endpoint_works_with_either_key_name(no_key_env, env_name):
     # The real dependency (no override): only the SDK client constructor is replaced, so no network.

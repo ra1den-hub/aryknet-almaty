@@ -219,10 +219,35 @@ def api_key() -> str | None:
     return None
 
 
+# Pinned so the ArykNet key never follows ANTHROPIC_BASE_URL, which hosted environments (Claude Code cloud
+# sessions among them) set for their own use. A gateway would need a code change, not an env variable.
+API_BASE_URL = "https://api.anthropic.com"
+
+
+class _PinnedAsyncAnthropic(anthropic.AsyncAnthropic):
+    """AsyncAnthropic that ignores ANTHROPIC_CUSTOM_HEADERS.
+
+    The SDK merges that variable into every request even when default_headers is passed, and after the
+    auth headers, so a stray `X-Api-Key:` / `Authorization:` line there would replace our key. Only the
+    headers passed here explicitly are kept (none today). copy()/with_options() go through __init__ again,
+    so they stay pinned too.
+    """
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._custom_headers = dict(kwargs.get("default_headers") or {})
+
+
+def _make_client(key: str, http_client: Any = None) -> anthropic.AsyncAnthropic:
+    """The Claude client: key passed explicitly (the SDK only knows ANTHROPIC_API_KEY by itself), base URL
+    pinned, no headers from the environment. http_client is for tests only."""
+    return _PinnedAsyncAnthropic(api_key=key, base_url=API_BASE_URL, timeout=TIMEOUT_S,
+                                 max_retries=MAX_RETRIES, http_client=http_client)
+
+
 @lru_cache(maxsize=2)
 def _client_for(key: str) -> anthropic.AsyncAnthropic:
-    # api_key= explicitly: on its own the SDK only looks at ANTHROPIC_API_KEY (and profiles on disk).
-    return anthropic.AsyncAnthropic(api_key=key, timeout=TIMEOUT_S, max_retries=MAX_RETRIES)
+    return _make_client(key)
 
 
 def default_analyzer(effort: str = EFFORT) -> PhotoAnalyzer | None:
