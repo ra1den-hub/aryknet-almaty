@@ -1,0 +1,163 @@
+{
+  "about": "Фото арыков Алматы из архива участника команды ArykNet (даты съёмки точно не известны). Разметка ручная: оценка человека, не ИИ. Госномера и люди размыты, EXIF удалён.",
+  "label_schema": {
+    "classes": [
+      "leaves",
+      "litter",
+      "silt_water",
+      "snow_ice",
+      "construction",
+      "broken_lining",
+      "culvert_inlet",
+      "overflow"
+    ],
+    "k_clog_estimate": "доля сечения лотка, перекрытая засором, 0..1, глазомерная оценка; null — к засору не относится",
+    "location_precision": "point (≈300 м) | street (только улица) | unknown"
+  },
+  "photos": [
+    {
+      "id": "p01",
+      "file": "p01.jpg",
+      "season": "autumn",
+      "location": "ул. Тимирязева (примерно)",
+      "location_precision": "street",
+      "lat": null,
+      "lon": null,
+      "classes": [
+        "silt_water",
+        "leaves",
+        "litter",
+        "construction",
+        "broken_lining"
+      ],
+      "k_clog_estimate": 0.5,
+      "note": "земляной лоток после раскопок: стоячая вода, листва, пакет; в русло брошена труба, плита перекрытия сдвинута"
+    },
+    {
+      "id": "p02",
+      "file": "p02.jpg",
+      "season": "autumn",
+      "location": "ул. Тимирязева (примерно)",
+      "location_precision": "street",
+      "lat": null,
+      "lon": null,
+      "classes": [
+        "construction",
+        "broken_lining",
+        "silt_water"
+      ],
+      "k_clog_estimate": null,
+      "note": "арык у проезжей части разрыт, плиты лежат вразнобой, лужа — фактически разрыв сети"
+    },
+    {
+      "id": "p03",
+      "file": "p03.jpg",
+      "season": "summer",
+      "location": "не указано",
+      "location_precision": "unknown",
+      "lat": null,
+      "lon": null,
+      "classes": [
+        "litter",
+        "leaves",
+        "culvert_inlet"
+      ],
+      "k_clog_estimate": 0.65,
+      "note": "бетонный лоток с банками, бутылками и камнями; на въезде бетонный горб — узкая труба под проездом"
+    },
+    {
+      "id": "p04",
+      "file": "p04.jpg",
+      "season": "spring_or_summer",
+      "location": "Медеуский район",
+      "location_precision": "unknown",
+      "lat": null,
+      "lon": null,
+      "classes": [
+        "overflow",
+        "culvert_inlet"
+      ],
+      "k_clog_estimate": 0.2,
+      "note": "в дождь арык заполнен почти до края; впереди сужение под деревом — перегруз по ёмкости, а не засор"
+    },
+    {
+      "id": "p05",
+      "file": "p05.jpg",
+      "season": "autumn",
+      "location": "не указано",
+      "location_precision": "unknown",
+      "lat": null,
+      "lon": null,
+      "classes": [
+        "leaves"
+      ],
+      "k_clog_estimate": 0.5,
+      "note": "бетонный лоток вдоль дороги засыпан листвой (ночь)"
+    },
+    {
+      "id": "p06",
+      "file": "p06.jpg",
+      "season": "autumn",
+      "location": "ул. Сатпаева, за Центральным стадионом",
+      "location_precision": "point",
+      "lat": 43.2384,
+      "lon": 76.924,
+      "classes": [
+        "overflow",
+        "construction",
+        "silt_water"
+      ],
+      "k_clog_estimate": null,
+      "note": "ливень у стройплощадки: арык переполнен, вода разлилась на тротуар — реальная зона подтопления. Координата — центр стадиона по OSM (Nominatim), точность ≈300 м"
+    },
+    {
+      "id": "p07",
+      "file": "p07.jpg",
+      "season": "winter",
+      "location": "ул. Сейфуллина",
+      "location_precision": "street",
+      "lat": null,
+      "lon": null,
+      "classes": [
+        "snow_ice"
+      ],
+      "k_clog_estimate": 0.85,
+      "note": "лоток забит снегом и льдом"
+    },
+    {
+      "id": "p08",
+      "file": "p08.jpg",
+      "season": "winter",
+      "location": "ул. Сейфуллина",
+      "location_precision": "street",
+      "lat": null,
+      "lon": null,
+      "classes": [
+        "snow_ice",
+        "culvert_inlet"
+      ],
+      "k_clog_estimate": 0.9,
+      "note": "вход в трубу под плитой забит снегом, в лоток заведены трубки или кабели"
+    },
+    {
+      "id": "p09",
+      "file": "p09.jpg",
+      "season": "winter",
+      "location": "ул. Сейфуллина",
+      "location_precision": "street",
+      "lat": null,
+      "lon": null,
+      "classes": [
+        "snow_ice",
+        "culvert_inlet"
+      ],
+      "k_clog_estimate": 0.7,
+      "note": "лоток уходит под плиту у бордюра, внутри лёд и утоптанный снег"
+    }
+  ],
+  "license": {
+    "id": "CC0-1.0",
+    "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "note": "Фото переданы в общественное достояние: можно использовать как угодно, без указания авторства."
+  }
+}
