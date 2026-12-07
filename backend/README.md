@@ -14,7 +14,7 @@ uv run uvicorn app.main:app --port 8000                  # API на http://127.0
 uv run python scripts/eval_photos.py                     # оценка анализа фото на data/photos (нужен ключ; без ключа — выход 0)
 ```
 
-`uv run pytest -q` не ходит в сеть: Claude в тестах — мок. `tests/test_photo_live.py` делает один настоящий запрос, только если задан `ANTHROPIC_API_KEY`, иначе пропускается.
+`uv run pytest -q` не ходит в сеть: Claude в тестах — мок. `tests/test_photo_live.py` делает один настоящий запрос, только если задан ключ Claude (`ANTHROPIC_API_KEY` или `ARYKNET_ANTHROPIC_API_KEY`), иначе пропускается.
 
 После любого изменения модели или данных: `build_graph` → `app.golden` → `pytest` → `vitest` (frontend).
 
@@ -24,7 +24,8 @@ uv run python scripts/eval_photos.py                     # оценка анал
 |---|---|---|
 | `ARYKNET_DATA_DIR` | нет | путь к папке `data/` (по умолчанию `../data` относительно `backend/`; нужен в Docker) |
 | `ARYKNET_DOCS` | нет | `1` (по умолчанию) — отдавать `/docs`, `/redoc`, `/openapi.json`; `0` — отключить (публичный стенд). Другое значение — ошибка при старте |
-| `ANTHROPIC_API_KEY` | нет | ключ Claude для `/analyze-photo` (без него — `503 photo_ai_unavailable`). Только в окружении backend (`.env`/секреты), никогда в коде и во frontend |
+| `ANTHROPIC_API_KEY` | нет | ключ Claude для `/analyze-photo` (без ключа — `503 photo_ai_unavailable`). Только в окружении backend (`.env`/секреты), никогда в коде и во frontend |
+| `ARYKNET_ANTHROPIC_API_KEY` | нет | тот же ключ под другим именем — для сред, которые вырезают `ANTHROPIC_API_KEY` из окружения процессов (например, облачные сессии Claude Code). Читается, только если `ANTHROPIC_API_KEY` пуст или не задан; при обоих побеждает `ANTHROPIC_API_KEY`. Передаётся SDK явно (`api_key=`). Те же правила хранения |
 | `ARYKNET_PHOTO_DAILY_LIMIT` | нет | сколько запросов к Claude из `/analyze-photo` в сутки UTC на весь процесс; пусто — 200, `0` — выключить. Не целое ≥ 0 — ошибка при старте |
 
 ## API
@@ -91,7 +92,7 @@ CORS: только `http://localhost:5173`, `http://127.0.0.1:5173` и `http://l
 | 422 | `[{"loc": ["body", "consent"], ...}]` и др. | нет согласия или не `true`; `lat`/`lon` не число, вне диапазона, `NaN`/`inf`, только одно из двух; нет `photo`; лишнее поле; не multipart |
 | 429 | `rate_limited` / `busy` / `daily_limit_reached` | больше 10 запросов в минуту с IP / больше 4 анализов одновременно / исчерпан суточный бюджет `ARYKNET_PHOTO_DAILY_LIMIT`. Есть `Retry-After` (секунды) |
 | 502 | `photo_ai_upstream_error` / `photo_ai_refused` / `photo_ai_bad_output` | ошибка API или сети / отказ модели (`stop_reason: "refusal"`, в том числе после fallback) / ответ не прошёл схему. Детали — только в логе backend |
-| 503 | `photo_ai_unavailable` | `ANTHROPIC_API_KEY` не задан. Фронт показывает ручную оценку |
+| 503 | `photo_ai_unavailable` | не задан ни `ANTHROPIC_API_KEY`, ни `ARYKNET_ANTHROPIC_API_KEY` (пустые значения считаются незаданными). Фронт показывает ручную оценку |
 
 Порядок проверок: Origin → ключ (503) → лимит IP (429) → чтение формы (413/422) → параллельность (429) → изображение (415) → суточный бюджет (429) → Claude (502). Бюджет тратят только запросы, дошедшие до Claude.
 

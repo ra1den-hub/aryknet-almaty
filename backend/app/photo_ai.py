@@ -168,7 +168,7 @@ class ClaudePhotoAnalyzer:
             log.error("photo_ai: no answer within %.0f s", TOTAL_TIMEOUT_S)
             raise PhotoAIError("photo_ai_upstream_error") from None
         except anthropic.AuthenticationError:
-            log.error("photo_ai: authentication failed (check ANTHROPIC_API_KEY)")
+            log.error("photo_ai: authentication failed (check %s)", API_KEY_ENV_HINT)
             raise PhotoAIError("photo_ai_upstream_error") from None
         except anthropic.RateLimitError as exc:
             log.warning("photo_ai: rate limited after retries, request_id=%s", exc.request_id)
@@ -200,18 +200,32 @@ class ClaudePhotoAnalyzer:
         return AiResult(output=output, model=str(response.model))
 
 
+# Environment variables that may hold the Claude key, in priority order. The second name exists because
+# some hosted environments (Claude Code cloud sessions among them) strip ANTHROPIC_API_KEY from child
+# processes. The SDK does not know the second name, so the key is always passed to the client explicitly.
+API_KEY_ENV_VARS: tuple[str, ...] = ("ANTHROPIC_API_KEY", "ARYKNET_ANTHROPIC_API_KEY")
+API_KEY_ENV_HINT = " or ".join(API_KEY_ENV_VARS)
+
+
 def api_key() -> str | None:
-    """ANTHROPIC_API_KEY from the backend environment only (never from a profile on disk or the client)."""
-    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-    return key or None
+    """The Claude key from the backend environment only: ANTHROPIC_API_KEY, else ARYKNET_ANTHROPIC_API_KEY.
+
+    Never from code, a profile on disk or the client. A blank value counts as unset.
+    """
+    for name in API_KEY_ENV_VARS:
+        key = os.environ.get(name, "").strip()
+        if key:
+            return key
+    return None
 
 
 @lru_cache(maxsize=2)
 def _client_for(key: str) -> anthropic.AsyncAnthropic:
+    # api_key= explicitly: on its own the SDK only looks at ANTHROPIC_API_KEY (and profiles on disk).
     return anthropic.AsyncAnthropic(api_key=key, timeout=TIMEOUT_S, max_retries=MAX_RETRIES)
 
 
 def default_analyzer(effort: str = EFFORT) -> PhotoAnalyzer | None:
-    """A Claude analyzer, or None when no key is configured (the endpoint answers 503)."""
+    """A Claude analyzer, or None when no key is configured (the endpoint answers 503); see api_key()."""
     key = api_key()
     return ClaudePhotoAnalyzer(_client_for(key), effort) if key else None

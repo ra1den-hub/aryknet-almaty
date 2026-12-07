@@ -248,7 +248,10 @@ photo_limiter = PhotoLimiter()  # reads ARYKNET_PHOTO_DAILY_LIMIT at import: a b
 
 
 def get_photo_analyzer() -> photo_ai.PhotoAnalyzer | None:
-    """Claude analyzer, or None without ANTHROPIC_API_KEY. Tests override this dependency with a mock."""
+    """Claude analyzer, or None without a key (ANTHROPIC_API_KEY, else ARYKNET_ANTHROPIC_API_KEY).
+
+    Tests override this dependency with a mock.
+    """
     return photo_ai.default_analyzer()
 
 
@@ -282,7 +285,7 @@ def _parse_coord(raw: bytes, name: str, low: float, high: float) -> float | JSON
         422: {"description": "no consent, bad coordinates, missing photo or malformed form"},
         429: {"description": "rate_limited | busy | daily_limit_reached, with Retry-After"},
         502: {"description": "photo_ai_upstream_error | photo_ai_refused | photo_ai_bad_output"},
-        503: {"description": "photo_ai_unavailable: ANTHROPIC_API_KEY is not set"},
+        503: {"description": "photo_ai_unavailable: neither ANTHROPIC_API_KEY nor ARYKNET_ANTHROPIC_API_KEY is set"},
     },
 )
 async def analyze_photo(
@@ -363,5 +366,6 @@ async def analyze_photo(
 @app.post("/chat", status_code=501, response_model=StageTwoStub)
 def chat() -> JSONResponse:
     # TODO stage 2: Claude API with tool use (set_clog, run_simulation, get_flood_zones) executed by
-    # graph_engine. The key comes only from the ANTHROPIC_API_KEY environment variable, never from code.
+    # graph_engine. The key comes only from the environment via photo_ai.api_key() (ANTHROPIC_API_KEY, else
+    # ARYKNET_ANTHROPIC_API_KEY), never from code.
     return JSONResponse(status_code=501, content={"detail": "TODO этап 2: Claude tool use", "stage": 2})

@@ -1,22 +1,22 @@
 """Live check of POST /analyze-photo against the real Claude API.
 
-Runs only when ANTHROPIC_API_KEY is set (one request, a CC0 photo from data/photos); otherwise skipped.
+Runs only when a Claude key is set (ANTHROPIC_API_KEY or ARYKNET_ANTHROPIC_API_KEY; one request, a CC0 photo
+from data/photos); otherwise skipped.
 It checks the contract shape, not the model's judgement: quality is measured by scripts/eval_photos.py.
 """
 
 from __future__ import annotations
 
-import os
-
 import pytest
 from fastapi.testclient import TestClient
 
+from app import photo_ai
 from app.main import app, photo_limiter
 from app.paths import DATA_DIR
 from app.schemas import PhotoAnalysisResponse
 
-pytestmark = pytest.mark.skipif(not os.environ.get("ANTHROPIC_API_KEY", "").strip(),
-                                reason="ANTHROPIC_API_KEY is not set: live Claude check skipped")
+pytestmark = pytest.mark.skipif(photo_ai.api_key() is None,
+                                reason=f"{photo_ai.API_KEY_ENV_HINT} is not set: live Claude check skipped")
 
 
 def test_live_analyze_photo():

@@ -1,7 +1,7 @@
 """POST /analyze-photo: validation, limits, privacy, verdict rules, location (all offline, mock Claude).
 
 The Anthropic client is replaced by FakeClient: these tests never reach the network and never pretend to
-be real Claude answers. The live check is tests/test_photo_live.py (skipped without ANTHROPIC_API_KEY).
+be real Claude answers. The live check is tests/test_photo_live.py (skipped without a Claude key in the environment).
 """
 
 from __future__ import annotations
@@ -184,7 +184,8 @@ def test_photo_route_accepts_bodies_over_the_global_64kb_limit(client):
 
 
 def test_503_without_key(monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    for name in photo_ai.API_KEY_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
     photo_limiter.reset()
     with TestClient(app) as c:
         r = post_photo(c, jpeg_bytes(), headers={"Origin": ORIGIN})
@@ -195,7 +196,86 @@ def test_503_without_key(monkeypatch):
 
 def test_503_with_blank_key(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "   ")
+    monkeypatch.setenv("ARYKNET_ANTHROPIC_API_KEY", "\t")
     assert photo_ai.default_analyzer() is None
+
+
+# ------------------------------------------------------------------ key from the environment (two names)
+
+FAKE_KEY_1 = "fake-test-key-primary"
+FAKE_KEY_2 = "fake-test-key-aryknet"
+
+
+@pytest.fixture
+def no_key_env(monkeypatch):
+    for name in photo_ai.API_KEY_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    client_for = photo_ai._client_for  # the cached original, even if a test replaces it
+    client_for.cache_clear()
+    yield monkeypatch
+    client_for.cache_clear()
+
+
+def test_api_key_env_names_in_priority_order():
+    assert photo_ai.API_KEY_ENV_VARS == ("ANTHROPIC_API_KEY", "ARYKNET_ANTHROPIC_API_KEY")
+
+
+def test_api_key_only_primary(no_key_env):
+    no_key_env.setenv("ANTHROPIC_API_KEY", FAKE_KEY_1)
+    assert photo_ai.api_key() == FAKE_KEY_1
+
+
+def test_api_key_only_aryknet(no_key_env):
+    no_key_env.setenv("ARYKNET_ANTHROPIC_API_KEY", FAKE_KEY_2)
+    assert photo_ai.api_key() == FAKE_KEY_2
+
+
+def test_api_key_both_primary_wins(no_key_env):
+    no_key_env.setenv("ANTHROPIC_API_KEY", FAKE_KEY_1)
+    no_key_env.setenv("ARYKNET_ANTHROPIC_API_KEY", FAKE_KEY_2)
+    assert photo_ai.api_key() == FAKE_KEY_1
+
+
+def test_api_key_blank_primary_falls_back(no_key_env):
+    no_key_env.setenv("ANTHROPIC_API_KEY", "  ")
+    no_key_env.setenv("ARYKNET_ANTHROPIC_API_KEY", f"  {FAKE_KEY_2}\n")
+    assert photo_ai.api_key() == FAKE_KEY_2
+
+
+def test_api_key_none(no_key_env):
+    assert photo_ai.api_key() is None
+    assert photo_ai.default_analyzer() is None
+
+
+def test_aryknet_key_is_passed_to_the_client_explicitly(no_key_env):
+    # The SDK knows only ANTHROPIC_API_KEY: the second name must reach it through api_key=.
+    no_key_env.setenv("ARYKNET_ANTHROPIC_API_KEY", FAKE_KEY_2)
+    analyzer = photo_ai.default_analyzer()
+    assert isinstance(analyzer, photo_ai.ClaudePhotoAnalyzer)
+    assert analyzer._client.api_key == FAKE_KEY_2
+    assert analyzer._client.auth_token is None
+
+
+@pytest.mark.parametrize("env_name", photo_ai.API_KEY_ENV_VARS)
+def test_endpoint_works_with_either_key_name(no_key_env, env_name):
+    # The real dependency (no override): only the SDK client constructor is replaced, so no network.
+    fake = FakeClient()
+    seen: list[str] = []
+
+    def fake_client_for(key: str) -> FakeClient:
+        seen.append(key)
+        return fake
+
+    no_key_env.setattr(photo_ai, "_client_for", fake_client_for)
+    no_key_env.setenv(env_name, FAKE_KEY_2)
+    photo_limiter.reset()
+    with TestClient(app) as c:
+        r = post_photo(c, jpeg_bytes(), headers={"Origin": ORIGIN})
+    photo_limiter.reset()
+    assert r.status_code == 200, r.text
+    assert seen == [FAKE_KEY_2]
+    assert len(fake.calls) == 1
+    assert FAKE_KEY_2 not in r.text
 
 
 def test_foreign_origin_is_refused_before_anything_else(client, fake):

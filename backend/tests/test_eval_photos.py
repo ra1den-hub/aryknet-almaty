@@ -39,7 +39,8 @@ class EchoAnalyzer:
 
 
 def test_without_key_exits_0_and_writes_nothing(ev, monkeypatch, tmp_path, capsys):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    for name in photo_ai.API_KEY_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
     out = tmp_path / "eval.md"
     assert ev.main(["--out", str(out)]) == 0
     assert not out.exists()
