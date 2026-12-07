@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Layers, TriangleAlert, X } from 'lucide-react';
 import type { PaddingOptions } from 'maplibre-gl';
 import { loadDataset } from '../data/dataset';
@@ -8,9 +8,9 @@ import type { Recommendation, Zone } from '../engine/types';
 import { useI18n } from '../i18n/i18n';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useElementHeight } from '../hooks/useElementHeight';
-import { useIsMobile, useMediaQuery, useReducedMotion } from '../hooks/useMediaQuery';
+import { useIsMobile, useIsTablet, useMediaQuery, useReducedMotion } from '../hooks/useMediaQuery';
 import { fmtNum } from '../lib/format';
-import { MapView, type MapHandle } from '../map/MapView';
+import type { MapHandle } from '../map/MapView';
 import type { BasemapState } from '../map/basemap';
 import { initialSimState, simReducer, toSimInput } from '../state/simState';
 import { clogStory, storyPoints } from '../state/clogStory';
@@ -18,6 +18,8 @@ import { useJuryScenario } from '../state/useJuryScenario';
 import { BottomSheet, snapHeight, type SheetSnap } from '../components/BottomSheet';
 import { JuryButton } from '../components/JuryButton';
 import { JuryCaption } from '../components/JuryCaption';
+import { MapLoader } from '../components/MapLoader';
+import { MapShell, sheetPeekStyle } from '../components/MapShell';
 import { Disclaimer, Legend } from '../components/Legend';
 import { RainPanel } from '../components/RainPanel';
 import { ScenarioChips } from '../components/ScenarioChips';
@@ -27,6 +29,9 @@ import { ChatStub, PhotoStubRow } from '../components/StageTwoStubs';
 import { TopBar } from '../components/TopBar';
 import { TotalsPanel } from '../components/TotalsPanel';
 import { useToast } from '../components/Toasts';
+
+// MapLibre (1.1 MB) is its own chunk: the panels work while it is still on the way (see map/preload.ts).
+const MapView = lazy(() => import('../map/MapView').then((m) => ({ default: m.MapView })));
 
 type LoadState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; dataset: Dataset };
 
@@ -47,29 +52,19 @@ export default function MapPage() {
   }, [attempt]);
 
   if (state.status === 'ready') return <MapScreen dataset={state.dataset} />;
+  if (state.status === 'loading') return <MapShell />;
   return (
     <div className="map-page">
       <TopBar offline={false} mock={false} compact={false} />
-      <div className="map-status" role={state.status === 'error' ? 'alert' : 'status'}>
-        {state.status === 'loading' ? (
-          <>
-            <span className="visually-hidden">{t('map.loading')}</span>
-            <div className="skeleton" aria-hidden="true" />
-            <div className="skeleton" aria-hidden="true" />
-            <div className="skeleton" aria-hidden="true" />
-          </>
-        ) : (
-          <>
-            <p className="map-status__error">
-              <TriangleAlert size={20} strokeWidth={1.75} aria-hidden="true" />
-              {t('map.error')}
-            </p>
-            <p className="map-status__detail">{state.message}</p>
-            <button type="button" className="btn btn-secondary" onClick={() => setAttempt((n) => n + 1)}>
-              {t('map.retry')}
-            </button>
-          </>
-        )}
+      <div className="map-status" role="alert">
+        <p className="map-status__error">
+          <TriangleAlert size={20} strokeWidth={1.75} aria-hidden="true" />
+          {t('map.error')}
+        </p>
+        <p className="map-status__detail">{state.message}</p>
+        <button type="button" className="btn btn-secondary" onClick={() => setAttempt((n) => n + 1)}>
+          {t('map.retry')}
+        </button>
       </div>
     </div>
   );
@@ -88,8 +83,8 @@ const CAPTION_RESERVE = 88;
 /** Largest zone circle radius (64 px) plus the volume chip above it, minus the top bar gap. */
 const ZONE_MARKER_ROOM = 64;
 const DEBOUNCE_MS = 120;
-/** If the map cannot draw (no WebGL), show the panels anyway after this long. */
-const BOOT_MAX_MS = 4000;
+/** If the map cannot draw (no WebGL), stop waiting for it after this long: the loader goes away. */
+const BOOT_MAX_MS = 8000;
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -102,7 +97,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
   const toast = useToast();
   const { graph, params } = dataset;
   const mobile = useIsMobile();
-  const tablet = useMediaQuery('(min-width: 768px) and (max-width: 1023.98px)');
+  const tablet = useIsTablet();
   const shortScreen = useMediaQuery('(max-height: 719.98px)');
   /** Below this the full attribution line runs into the rain panel: fold it to the (i) button. */
   const narrowDesktop = useMediaQuery('(max-width: 1279.98px)');
@@ -111,8 +106,10 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
 
   const [sim, dispatch] = useReducer(simReducer, params, initialSimState);
   const [basemap, setBasemap] = useState<BasemapState>('pending');
-  // Panels appear together with the drawn network, not over an empty map (fallback: BOOT_MAX_MS).
+  // Panels work from the first render; until the network is drawn the loader covers the map
+  // (no clicks into an empty canvas) and the jury scenario waits for it (fallback: BOOT_MAX_MS).
   const [mapReady, setMapReady] = useState(false);
+  const [juryQueued, setJuryQueued] = useState(false);
   const onMapReady = useCallback(() => setMapReady(true), []);
   useEffect(() => {
     const id = window.setTimeout(() => setMapReady(true), BOOT_MAX_MS);
@@ -247,8 +244,16 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       toast(t('jury.unavailable'), 'error');
       return;
     }
+    // The scenario drives the camera: started before the first frame, it would play without it.
+    if (mapReady) jury.start();
+    else setJuryQueued(true);
+  }, [jury, toast, t, mapReady]);
+
+  useEffect(() => {
+    if (!mapReady || !juryQueued) return;
+    setJuryQueued(false);
     jury.start();
-  }, [jury, toast, t]);
+  }, [mapReady, juryQueued, jury]);
 
   // --- keyboard: J, and Space / → / Esc during the scenario (DESIGN.md §6) -----------
   useEffect(() => {
@@ -309,7 +314,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       disabled={locked}
     />
   );
-  const juryButton = <JuryButton running={jury.running} progress={jury.progress} onStart={startJury} onStop={jury.stop} />;
+  const juryButton = <JuryButton running={jury.running} waiting={juryQueued} progress={jury.progress} onStart={startJury} onStop={jury.stop} />;
   const totals = <TotalsPanel totals={result.totals} zones={result.zones.length} pending={pending} hideTitle={mobile} />;
   const segmentCard = selectedAryk ? (
     <SegmentCard
@@ -337,26 +342,29 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
   };
 
   const map = (
-    <MapView
-      ref={mapRef}
-      dataset={dataset}
-      result={result}
-      selection={sim.selection}
-      culprits={culprits}
-      padding={padding}
-      homePadding={homePadding}
-      mobile={mobile}
-      reducedMotion={reducedMotion}
-      showRecMarkers={recsVisible}
-      activeZone={activeZone}
-      interactive={!locked}
-      onSelectEdge={selectEdge}
-      onSelectZone={onZoneMarker}
-      onBasemapChange={setBasemap}
-      onReady={onMapReady}
-      compactAttribution={mobile || cardOpen || narrowDesktop}
-    />
+    <Suspense fallback={null}>
+      <MapView
+        ref={mapRef}
+        dataset={dataset}
+        result={result}
+        selection={sim.selection}
+        culprits={culprits}
+        padding={padding}
+        homePadding={homePadding}
+        mobile={mobile}
+        reducedMotion={reducedMotion}
+        showRecMarkers={recsVisible}
+        activeZone={activeZone}
+        interactive={!locked}
+        onSelectEdge={selectEdge}
+        onSelectZone={onZoneMarker}
+        onBasemapChange={setBasemap}
+        onReady={onMapReady}
+        compactAttribution={mobile || cardOpen || narrowDesktop}
+      />
+    </Suspense>
   );
+  const loader = <MapLoader done={mapReady} />;
 
   const caption = jury.running ? (
     <JuryCaption step={jury.step} total={jury.total} text={jury.caption} paused={jury.paused} onPause={jury.togglePause} onNext={jury.next} onExit={jury.stop} />
@@ -370,7 +378,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       { id: 'segment', label: t('sheet.tab.segment') },
     ];
     return (
-      <div className={`map-page is-mobile ${locked ? 'is-locked' : ''} ${mapReady ? '' : 'is-booting'}`} aria-busy={!mapReady}>
+      <div className={`map-page is-mobile ${locked ? 'is-locked' : ''}`} style={sheetPeekStyle}>
         <TopBar offline={basemap === 'offline'} mock={dataset.isMock} compact />
         <main className="map-main">
         <div className="legend-popover-anchor" style={{ bottom: snapHeight(snap === 'full' ? 'half' : snap, viewportH) + GAP }}>
@@ -445,6 +453,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
             {mobileTab === 'segment' && (segmentCard ?? <p className="sheet-empty">{t('card.empty')}</p>)}
           </div>
         </BottomSheet>
+        {loader}
         {map}
         </main>
       </div>
@@ -453,8 +462,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
 
   return (
     <div
-      className={`map-page ${tablet ? 'is-tablet' : ''} ${locked ? 'is-locked' : ''} ${cardOpen ? 'has-card' : ''} ${mapReady ? '' : 'is-booting'}`}
-      aria-busy={!mapReady}
+      className={`map-page ${tablet ? 'is-tablet' : ''} ${locked ? 'is-locked' : ''} ${cardOpen ? 'has-card' : ''}`}
       style={{ ['--caption-bottom' as string]: `${captionBottom}px` }}
     >
       <TopBar offline={basemap === 'offline'} mock={dataset.isMock} compact={tablet} />
@@ -478,6 +486,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
           {caption}
         </div>
       )}
+      {loader}
       {/* Last in the DOM: Tab reaches the panel before the map; stacking is set by z-index. */}
       {map}
       </main>

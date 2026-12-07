@@ -156,6 +156,8 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
   homePaddingRef.current = homePadding;
   const tRef = useRef(t);
   tRef.current = t;
+  /** Camera request made before the first frame (a list row, a scenario chip): the latest one runs on load. */
+  const pendingCamera = useRef<((instance: MapLibreMap) => void) | null>(null);
   const handlers = useRef({ onSelectEdge, onSelectZone, onBasemapChange, onReady, interactive });
   handlers.current = { onSelectEdge, onSelectZone, onBasemapChange, onReady, interactive };
 
@@ -200,6 +202,8 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
       // Overlays (legend, sheet) are measured after the map was created: fit again with the
       // padding as it is now, without animation.
       instance.fitBounds(bbox as LngLatBoundsLike, { padding: homePaddingRef.current, absolutePadding: true, duration: 0 });
+      pendingCamera.current?.(instance);
+      pendingCamera.current = null;
       stopBasemap = watchBasemap(instance, (s) => handlers.current.onBasemapChange(s));
       setZoom(instance.getZoom());
       setMap(instance);
@@ -331,47 +335,52 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
   }, [map, culprits]);
 
   // --- imperative camera ----------------------------------------------------------
-  useImperativeHandle(
-    ref,
-    (): MapHandle => ({
-      flyTo: (at, o = {}) => {
-        if (!map) return;
-        const options = { center: at, zoom: o.zoom ?? FLY.zoom, pitch: o.pitch ?? 0, bearing: 0, padding: o.padding ?? paddingRef.current };
-        if (reducedMotion) map.jumpTo(options);
-        else if (o.linear) map.easeTo({ ...options, duration: o.duration ?? FLY.duration, easing: (x) => x });
-        else map.flyTo({ ...options, duration: o.duration ?? FLY.duration, curve: o.curve ?? 1.42, essential: false });
-      },
-      fitArea: (o = {}) => {
-        if (!map) return;
-        const padding = o.padding ?? (o.home ? homePaddingRef.current : paddingRef.current);
-        frame(map, bbox as LngLatBoundsLike, padding, reducedMotion ? 0 : (o.duration ?? 1200), o.maxZoom);
-      },
+  useImperativeHandle(ref, (): MapHandle => {
+    const camera = (move: (instance: MapLibreMap) => void) => {
+      if (map) move(map);
+      else pendingCamera.current = move;
+    };
+    return {
+      flyTo: (at, o = {}) =>
+        camera((m) => {
+          const options = { center: at, zoom: o.zoom ?? FLY.zoom, pitch: o.pitch ?? 0, bearing: 0, padding: o.padding ?? paddingRef.current };
+          if (reducedMotion) m.jumpTo(options);
+          else if (o.linear) m.easeTo({ ...options, duration: o.duration ?? FLY.duration, easing: (x) => x });
+          else m.flyTo({ ...options, duration: o.duration ?? FLY.duration, curve: o.curve ?? 1.42, essential: false });
+        }),
+      fitArea: (o = {}) =>
+        camera((m) => {
+          const padding = o.padding ?? (o.home ? homePaddingRef.current : paddingRef.current);
+          frame(m, bbox as LngLatBoundsLike, padding, reducedMotion ? 0 : (o.duration ?? 1200), o.maxZoom);
+        }),
       fitPoints: (points, o = {}) => {
-        if (!map || points.length === 0) return;
+        if (points.length === 0) return;
         const bounds = points.reduce<[number, number, number, number]>(
           ([w, s2, e, n], [lon, lat]) => [Math.min(w, lon), Math.min(s2, lat), Math.max(e, lon), Math.max(n, lat)],
           [Infinity, Infinity, -Infinity, -Infinity],
         );
-        const base = o.padding ?? paddingRef.current;
-        // points are marker anchors: leave room for the markers drawn around them
-        const padding = {
-          top: (base.top ?? 0) + POINT_MARGIN_TOP,
-          bottom: (base.bottom ?? 0) + POINT_MARGIN,
-          left: (base.left ?? 0) + POINT_MARGIN,
-          right: (base.right ?? 0) + POINT_MARGIN,
-        };
-        frame(map, bounds, padding, reducedMotion ? 0 : (o.duration ?? 1200), o.maxZoom ?? FIT_POINTS_MAX_ZOOM);
+        camera((m) => {
+          const base = o.padding ?? paddingRef.current;
+          // points are marker anchors: leave room for the markers drawn around them
+          const padding = {
+            top: (base.top ?? 0) + POINT_MARGIN_TOP,
+            bottom: (base.bottom ?? 0) + POINT_MARGIN,
+            left: (base.left ?? 0) + POINT_MARGIN,
+            right: (base.right ?? 0) + POINT_MARGIN,
+          };
+          frame(m, bounds, padding, reducedMotion ? 0 : (o.duration ?? 1200), o.maxZoom ?? FIT_POINTS_MAX_ZOOM);
+        });
       },
       stop: () => {
+        pendingCamera.current = null;
         map?.stop();
       },
       edgeMidpoint: (id) => {
         const a = graph.arykById.get(id);
         return a ? midpoint(a.coords) : null;
       },
-    }),
-    [map, bbox, graph, reducedMotion],
-  );
+    };
+  }, [map, bbox, graph, reducedMotion]);
 
   // --- derived marker data ----------------------------------------------------------
   const chips = useMemo(() => {

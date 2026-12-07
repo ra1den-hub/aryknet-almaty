@@ -253,6 +253,10 @@
   .btn-jury:active {
     transform: scale(0.98);
   }
+  /* pressed before the map's first frame: it starts by itself once the map is drawn */
+  .btn-jury.is-waiting {
+    cursor: progress;
+  }
   .btn-jury:focus-visible {
     box-shadow: var(--ring), var(--glow-water);
   }
@@ -1209,6 +1213,24 @@
     background: var(--bg-2);
     animation: shimmer 1200ms ease-in-out infinite alternate;
   }
+  .skeleton--label {
+    inline-size: 40%;
+    block-size: var(--fs-label);
+  }
+  .skeleton--line {
+    inline-size: 70%;
+    block-size: var(--fs-ui);
+    margin-inline: auto;
+  }
+  .skeleton--control {
+    block-size: var(--h-control);
+    border-radius: var(--r-2);
+  }
+  .skeleton--cta {
+    flex: none;
+    block-size: var(--h-cta);
+    border-radius: var(--r-2);
+  }
 }
 
 /* -------------------------------------------------------------------- layout */
@@ -1512,6 +1534,25 @@
   .sheet.is-dragging {
     transition: none;
   }
+  /* map page shell (MapShell): the folded sheet before the page code arrives */
+  .sheet--shell {
+    gap: var(--s-2);
+    block-size: var(--sheet-peek);
+    padding: 0 var(--s-4) var(--s-3);
+  }
+  .sheet--shell .sheet__grip {
+    flex: none;
+    align-self: center;
+    margin-block: var(--s-5);
+  }
+  .sheet--shell .skeleton--cta {
+    block-size: 48px;
+  }
+  .shell-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-2);
+  }
   .sheet__handle {
     display: grid;
     place-items: center;
@@ -1677,15 +1718,60 @@
     font-size: var(--fs-micro);
     font-weight: var(--fw-bold);
   }
-  /* until the network is drawn the overlays wait (MapPage: is-booting), then fade in together */
-  .map-page.is-booting .map-main > :not(.map-root) {
-    visibility: hidden;
+  /* Until the first frame the loader covers the map (panels stay above and work), then fades out.
+     Centred in the free map area: right of the panel, below the top bar, above the folded sheet. */
+  .map-loader {
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-map-markers);
+    display: grid;
+    place-items: center;
+    padding-block-start: var(--topbar-h);
+    padding-inline-start: calc(var(--panel-w) + 2 * var(--s-3));
+    transition:
+      opacity var(--t-slow) var(--ease-out),
+      visibility 0s linear var(--t-slow);
   }
-  .map-page:not(.is-booting) .panel,
-  .map-page:not(.is-booting) .sheet,
-  .map-page:not(.is-booting) .legend-anchor,
-  .map-page:not(.is-booting) .chat-anchor {
-    animation: fade-in var(--t-base) var(--ease-out);
+  .is-mobile .map-loader {
+    padding-block-end: var(--sheet-peek);
+    padding-inline-start: 0;
+  }
+  .map-loader.is-done {
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .map-loader__body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--s-3);
+  }
+  /* a dry aryk with one run of water (the particle look of DESIGN.md §4.2: light core, water tail) */
+  .map-loader__track {
+    position: relative;
+    inline-size: calc(2 * var(--s-18));
+    block-size: 2px;
+    overflow: hidden;
+    border-radius: 1px;
+    background: var(--water-idle);
+  }
+  .map-loader__flow {
+    position: absolute;
+    inset: 0 auto 0 0;
+    inline-size: 40%;
+    background: linear-gradient(90deg, transparent, var(--water) 70%, var(--water-core));
+    animation-name: water-run;
+    animation-timing-function: var(--ease-in-out);
+    animation-iteration-count: infinite;
+  }
+  .map-loader.is-done .map-loader__flow {
+    animation-play-state: paused;
+  }
+  .map-loader__text {
+    color: var(--text-2);
+    font-size: var(--fs-ui);
+    font-weight: var(--fw-medium);
   }
   /* the jury scenario drives the camera: no zoom buttons under its caption */
   .map-page.is-locked .map-controls {
@@ -1928,6 +2014,15 @@
     transform: translateY(8px);
   }
 }
+@keyframes water-run {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    /* 40 % wide: 250 % of itself is the whole track */
+    transform: translateX(250%);
+  }
+}
 @keyframes shimmer {
   from {
     opacity: 0.5;
@@ -1950,14 +2045,13 @@
   .toast,
   .caption,
   .tile__delta,
-  .map-page .panel,
-  .map-page .sheet,
-  .map-page .legend-anchor,
-  .map-page .chat-anchor {
-    animation: none;
-  }
   .skeleton {
     animation: none;
+  }
+  /* static: half of the aryk is wet */
+  .map-loader__flow {
+    animation: none;
+    inline-size: 50%;
   }
   .btn-jury__progress {
     transition: none;

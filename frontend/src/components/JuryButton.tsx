@@ -3,12 +3,14 @@ import { useI18n } from '../i18n/i18n';
 
 interface JuryButtonProps {
   running: boolean;
+  /** Pressed before the map's first frame: starts as soon as the map is drawn. */
+  waiting?: boolean;
   progress: number;
   onStart: () => void;
   onStop: () => void;
 }
 
-export function JuryButton({ running, progress, onStart, onStop }: JuryButtonProps) {
+export function JuryButton({ running, waiting = false, progress, onStart, onStop }: JuryButtonProps) {
   const { t } = useI18n();
   if (running) {
     return (
@@ -20,7 +22,14 @@ export function JuryButton({ running, progress, onStart, onStop }: JuryButtonPro
     );
   }
   return (
-    <button type="button" className="btn-jury" onClick={onStart} data-testid="jury-button" aria-keyshortcuts="J">
+    <button
+      type="button"
+      className={`btn-jury ${waiting ? 'is-waiting' : ''}`}
+      onClick={onStart}
+      data-testid="jury-button"
+      aria-keyshortcuts="J"
+      aria-busy={waiting || undefined}
+    >
       <span className="btn-jury__icon" aria-hidden="true">
         <Play size={20} strokeWidth={1.75} />
       </span>
