@@ -59,6 +59,8 @@ const HINT_TARGET_ZOOM = 14.5;
 const HINT_EASE_MS = 800;
 /** §10.4: the neighbour's label is shown while its centre is in view and zoom is below this. */
 const NEIGHBOUR_LABEL_MAX_ZOOM = 14.5;
+/** Half the label's width plus a margin: how far from the panel edge a moved label stands, px. */
+const NEIGHBOUR_LABEL_INSET_PX = 110;
 /** §10.5: zones with a DOM marker (chip) in a dense area; the rest are GL circles. */
 const DOM_ZONES = { desktop: 12, mobile: 6 } as const;
 const OUTLET_HIT_PX = 12;
@@ -234,7 +236,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
   const [map, setMap] = useState<MapLibreMap | null>(null);
   const [zoom, setZoom] = useState(14);
   const [viewKey, setViewKey] = useState(0);
-  /** Dense area: marker and label choices depend on what is in view; bumped on moveend. */
+  /** Marker and label choices that depend on what is in view; bumped on moveend. */
   const [moveKey, setMoveKey] = useState(0);
   const [outletTip, setOutletTip] = useState<OutletTip | null>(null);
   const [neighbours, setNeighbours] = useState<Neighbour[]>([]);
@@ -323,7 +325,8 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     });
     instance.on('zoomend', () => setZoom(instance.getZoom()));
     instance.on('movestart', () => setOutletTip(null));
-    if (dense) instance.on('moveend', () => setMoveKey((n) => n + 1));
+    // what is in view decides the neighbour label (any area) and markers and labels of a dense area
+    instance.on('moveend', () => setMoveKey((n) => n + 1));
     // Relative screen positions of markers change only with zoom and pitch (not with panning).
     instance.on('pitchend', () => setViewKey((n) => n + 1));
     instance.on('resize', () => setViewKey((n) => n + 1));
@@ -639,12 +642,26 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     return out;
   }, [showRecMarkers, result, graph, lang, dense, domZones]);
 
+  /** §10.4: shown while the neighbour's centre is in view; kept clear of the panels (moved into the free map area). */
   const visibleNeighbours = useMemo(() => {
     if (!map || zoom >= NEIGHBOUR_LABEL_MAX_ZOOM) return [];
     const b = map.getBounds();
-    return neighbours.filter((n) => b.contains(n.center));
-    // moveKey / viewKey: the view changed
-  }, [map, neighbours, zoom, moveKey, viewKey]);
+    const canvas = map.getCanvas();
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    const pad = paddingRef.current;
+    const clamp = (v: number, lo: number, hi: number) => (lo > hi ? v : Math.min(hi, Math.max(lo, v)));
+    return neighbours
+      .filter((n) => b.contains(n.center))
+      .map((n) => {
+        const p = map.project(n.center);
+        const x = clamp(p.x, (pad.left ?? 0) + NEIGHBOUR_LABEL_INSET_PX, w - (pad.right ?? 0) - NEIGHBOUR_LABEL_INSET_PX);
+        const y = clamp(p.y, (pad.top ?? 0) + NEIGHBOUR_LABEL_INSET_PX, h - (pad.bottom ?? 0) - NEIGHBOUR_LABEL_INSET_PX);
+        const at = x === p.x && y === p.y ? n.center : (map.unproject([x, y]).toArray() as LonLat);
+        return { area: n.area, at };
+      });
+    // moveKey / viewKey: the view changed; padding: a panel opened or closed
+  }, [map, neighbours, zoom, moveKey, viewKey, padding]);
 
   // dense area labels: after the markers, which win any overlap (§10.5)
   const denseLabels = useMemo(() => {
@@ -654,7 +671,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
       ...domZones.map((z) => map.project([z.lon, z.lat])),
       ...clogMarkers.map((c) => map.project(c.at)),
       ...recMarkers.map((m) => map.project(m.at)),
-      ...visibleNeighbours.map((n) => map.project(n.center)),
+      ...visibleNeighbours.map((n) => map.project(n.at)),
     ];
     return pickDenseLabels(
       denseIndex,
@@ -695,7 +712,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
             </HtmlMarker>
           ))}
           {visibleNeighbours.map((n) => (
-            <HtmlMarker key={`neighbour-${n.area}`} map={map} lngLat={n.center}>
+            <HtmlMarker key={`neighbour-${n.area}`} map={map} lngLat={n.at}>
               <a
                 href={areaHref(n.area)}
                 className="neighbour-label"

@@ -47,6 +47,7 @@ export function LegendBody({ drains = null }: { drains?: LegendDrains }) {
           <span style={{ left: '85%' }}>85</span>
           <span style={{ left: '100%' }}>100&nbsp;%+</span>
         </span>
+        <span className="legend__limit">{t('legend.limit')}</span>
       </div>
       <ul className="legend__items">
         <li>

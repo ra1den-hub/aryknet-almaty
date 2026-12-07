@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useMemo, useRef, type CSSProperties } from 'react';
 import { RotateCcw, X } from 'lucide-react';
 import type { EdgeResult, EngineAryk } from '../engine/types';
 import { useI18n, type MessageKey } from '../i18n/i18n';
@@ -6,6 +6,7 @@ import { fmtM3s, fmtNum, fmtPct, withUnit } from '../lib/format';
 import { CLOG_PRESETS, CLOG_RANGE } from '../state/simState';
 import { Segmented } from './Segmented';
 import { RangeField } from './RangeField';
+import { LOAD_LEVEL, loadColorAt, readMapTokens } from '../map/mapTokens';
 
 const LOAD_SCALE_MAX = 1.5;
 
@@ -13,9 +14,9 @@ type LoadStatus = 'dry' | 'normal' | 'high' | 'limit' | 'over';
 
 export function loadStatus(load: number, flow: number): LoadStatus {
   if (flow <= 0 && load < 1) return 'dry';
-  if (load >= 1) return 'over';
-  if (load >= 0.85) return 'limit';
-  if (load >= 0.6) return 'high';
+  if (load >= LOAD_LEVEL.over) return 'over';
+  if (load >= LOAD_LEVEL.limit) return 'limit';
+  if (load >= LOAD_LEVEL.high) return 'high';
   return 'normal';
 }
 
@@ -60,9 +61,12 @@ export function SegmentCard({ aryk, edge, kClog, onClog, onReset, onClose, disab
   const changed = Math.abs(kClog - aryk.k_clog) > 1e-9;
   const preset = CLOG_PRESETS.find((p) => Math.abs(p - kClog) < 1e-9) ?? null;
   const barPct = (Math.min(load, LOAD_SCALE_MAX) / LOAD_SCALE_MAX) * 100;
+  const tokens = useMemo(() => readMapTokens(), []);
+  // the very colour this edge has on the map (one set of stops for both)
+  const loadStyle = status === 'dry' ? undefined : ({ '--load-color': loadColorAt(load, tokens) } as CSSProperties);
 
   return (
-    <section className={`card status-${status}`} role="region" aria-labelledby={headingId} data-testid="segment-card">
+    <section className={`card status-${status}`} style={loadStyle} role="region" aria-labelledby={headingId} data-testid="segment-card">
       <header className="card__head">
         <h2 id={headingId} ref={headingRef} tabIndex={-1} className="card__title">
           {t('card.title', { street, id: aryk.id })}

@@ -99,3 +99,25 @@ describe('Kazakh river names (streets.geojson name_kk)', async () => {
     expect(outletLabel(d.graph, boundary.id, 'kk', riversKk, kkRiver)).toBe(boundary.label_kk);
   });
 });
+
+describe('one set of load stops for the map and the segment card (BUG-06)', async () => {
+  const { loadColorAt, LOAD_LEVEL, readMapTokens } = await import('./mapTokens');
+  const { loadStatus } = await import('../components/SegmentCard');
+  const t = readMapTokens();
+  const rgb = (c: string) => (c.startsWith('#') ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : (c.match(/\d+/g) ?? []).map(Number));
+  const dist = (a: number[], b: number[]) => Math.hypot(...a.map((x, i) => x - (b[i] ?? 0)));
+
+  it('98 % is drawn closer to red than to yellow, as on the map', () => {
+    const c = rgb(loadColorAt(0.98, t));
+    expect(dist(c, rgb(t['--flood']))).toBeLessThan(dist(c, rgb(t['--warn'])));
+    expect(loadColorAt(1, t)).toBe('rgb(255 69 88)');
+    expect(loadColorAt(0.85, t)).toBe('rgb(255 210 63)');
+  });
+
+  it('card statuses switch exactly at the map stops', () => {
+    expect(loadStatus(LOAD_LEVEL.high - 0.001, 1)).toBe('normal');
+    expect(loadStatus(LOAD_LEVEL.high, 1)).toBe('high');
+    expect(loadStatus(LOAD_LEVEL.limit, 1)).toBe('limit');
+    expect(loadStatus(LOAD_LEVEL.over, 1)).toBe('over');
+  });
+});

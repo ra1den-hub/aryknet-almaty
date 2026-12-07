@@ -168,13 +168,16 @@ function AreaLoading({
   const { t, lang } = useI18n();
   const mobile = useIsMobile();
   const text = named ? t('map.loadingNamed', { title: areaTitle(area, lang) }) : undefined;
+  // the technical reason is for the console; the screen gets a plain message and a retry
+  useEffect(() => {
+    if (error !== null) console.error(`Area "${area}" failed to load: ${error}`);
+  }, [area, error]);
   const status: ReactNode = error !== null && (
-    <div className="map-status" role="alert" data-testid="area-error">
+    <div className="map-status map-status--area" role="alert" data-testid="area-error">
       <p className="map-status__error">
         <TriangleAlert size={20} strokeWidth={1.75} aria-hidden="true" />
         {t('area.error')}
       </p>
-      <p className="map-status__detail">{error}</p>
       <button type="button" className="btn btn-secondary" onClick={onRetry} data-testid="area-retry">
         {t('map.retry')}
       </button>
@@ -252,6 +255,10 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
   const mobile = useIsMobile();
   const tablet = useIsTablet();
   const shortScreen = useMediaQuery('(max-height: 719.98px)');
+  // DESIGN.md §10.3: the runoff split with its caveat stays in view — the rain section gives room
+  const lowPanel = useMediaQuery('(max-height: 999.98px)');
+  const veryLowPanel = useMediaQuery('(max-height: 799.98px)');
+  const rainDensity = !traits.drains || mobile ? 'full' : veryLowPanel ? 'sliders' : lowPanel ? 'compact' : 'full';
   /** Below this the full attribution line runs into the rain panel: fold it to the (i) button. */
   const narrowDesktop = useMediaQuery('(max-width: 1279.98px)');
   const reducedMotion = useReducedMotion();
@@ -340,12 +347,14 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
   const viewportH = typeof window === 'undefined' ? 800 : window.innerHeight;
   /** Start frame: panels and the (collapsed or open) legend, no card, no caption. */
   const homePadding = useMemo<PaddingOptions>(() => {
-    if (mobile) return { top: 64, left: GAP, right: GAP, bottom: snapHeight('peek', viewportH) + GAP };
+    // a dense area's zones stand on its north edge: their circles and chips must clear the top bar
+    const chipRoom = traits.dense ? ZONE_MARKER_ROOM : 0;
+    if (mobile) return { top: 64 + chipRoom, left: GAP, right: GAP, bottom: snapHeight('peek', viewportH) + GAP };
     const panel = tablet ? PANEL.tablet : PANEL.desktop;
     // The floating legend sits over the map's bottom edge: keep the network above it.
     const bottom = legendHeight > 0 ? legendHeight + 2 * GAP : GAP;
-    return { top: TOPBAR_OFFSET, bottom, left: panel + 2 * GAP, right: GAP };
-  }, [mobile, tablet, legendHeight, viewportH]);
+    return { top: TOPBAR_OFFSET + chipRoom, bottom, left: panel + 2 * GAP, right: GAP };
+  }, [mobile, tablet, legendHeight, viewportH, traits.dense]);
   const padding = useMemo<PaddingOptions>(() => {
     if (mobile) return { ...homePadding, bottom: snapHeight(snap === 'full' ? 'half' : snap, viewportH) + GAP };
     const card = tablet ? CARD.tablet : CARD.desktop;
@@ -578,7 +587,8 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
       presets={params.rain_presets_mm_h}
       onRain={(value) => dispatch({ type: 'setRain', value })}
       onDuration={(value) => dispatch({ type: 'setDuration', value })}
-      collapsible={!mobile && shortScreen}
+      collapsible={!mobile && shortScreen && !traits.drains}
+      density={rainDensity}
       disabled={locked}
       hideTitle={mobile}
     />
@@ -631,6 +641,7 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
   ) : null;
 
   const tabsProps = {
+    drains: traits.drains,
     graph,
     result,
     tab,

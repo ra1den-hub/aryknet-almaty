@@ -1,4 +1,4 @@
-import { useId, useRef, type KeyboardEvent } from 'react';
+import { useId, useMemo, useRef, type KeyboardEvent } from 'react';
 import { ChevronRight, CircleCheck, Construction, BrushCleaning } from 'lucide-react';
 import type { EngineGraph, Recommendation, RunResult, Zone } from '../engine/types';
 import { useI18n, type Lang } from '../i18n/i18n';
@@ -22,6 +22,8 @@ interface ResultTabsProps {
   /** Mobile: tabs replaced by separate sheet tabs, show one list only. */
   only?: ResultTab;
   disabled?: boolean;
+  /** The area has rivers or assumed drains: overflow of a full aryk ends there, not at the area exit. */
+  drains?: boolean;
 }
 
 /** The edge (or node) a recommendation is about, for labels and camera targets. */
@@ -37,8 +39,10 @@ export function recTarget(
   return { edgeId: aryk?.id ?? null, street, nodeLabel: nodeLabel(graph, rec.node_id, lang) };
 }
 
-export function ResultTabs({ graph, result, tab, onTab, activeZone, highlightedRec, onZone, onRec, only, disabled }: ResultTabsProps) {
+export function ResultTabs({ graph, result, tab, onTab, activeZone, highlightedRec, onZone, onRec, only, disabled, drains = false }: ResultTabsProps) {
   const { t, lang } = useI18n();
+  /** Some aryk runs at or over its capacity (red on the map) although nothing ponds. */
+  const atLimit = useMemo(() => result.zones.length === 0 && Object.values(result.edges).some((e) => e.load >= 1), [result]);
   const baseId = useId();
   const tabRefs = useRef<Record<ResultTab, HTMLButtonElement | null>>({ zones: null, recs: null });
   const current = only ?? tab;
@@ -80,9 +84,10 @@ export function ResultTabs({ graph, result, tab, onTab, activeZone, highlightedR
   const zonesList = (
     <ul className="rows" data-testid="zones-list">
       {result.zones.length === 0 && (
-        <li className="rows__empty">
+        <li className="rows__empty" data-testid="zones-empty">
           <CircleCheck size={20} strokeWidth={1.75} aria-hidden="true" />
-          {t('zones.empty')}
+          {/* red aryks with no zone look like a contradiction: say where their overflow goes */}
+          {atLimit ? t(drains ? 'zones.empty.atLimit.drains' : 'zones.empty.atLimit.exit') : t('zones.empty')}
         </li>
       )}
       {result.zones.map((z) => (

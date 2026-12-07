@@ -2601,3 +2601,59 @@
     min-block-size: 260px;
   }
 }
+
+/* ---- Almaly review fixes (Emilia, 2026-12-07) ---------------------------------------------- */
+@layer components {
+  /* a low panel in an area with outlets: the rain section gives room to the runoff split */
+  .panel-section.is-compact .range__limits {
+    display: none;
+  }
+  .panel-section.is-compact > .stack-12 > .sublabel {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .panel-section.is-compact .stack-12 {
+    gap: var(--s-2);
+  }
+  /* with a mouse the 44 px touch height is not needed; touch screens keep it */
+  @media (pointer: fine) {
+    .panel-section.is-compact .range__input {
+      block-size: 28px;
+    }
+  }
+  .drain-split__caveat {
+    margin-block-end: var(--s-1);
+  }
+  .legend__limit {
+    align-self: flex-end;
+    font-size: var(--fs-micro);
+    color: var(--flood-text);
+  }
+}
+
+@layer layout {
+  /* the area error stands where the loader was: centred in the free map area */
+  .map-status--area {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-start: calc((100% + var(--panel-w) + 2 * var(--s-3)) / 2);
+    z-index: var(--z-map-markers);
+    align-items: center;
+    margin: 0;
+    padding: var(--s-4);
+    border: 1px solid var(--line);
+    border-radius: var(--r-3);
+    background: var(--bg-1);
+    box-shadow: var(--shadow-panel);
+    text-align: center;
+    transform: translate(-50%, -50%);
+  }
+  .is-mobile .map-status--area {
+    inset-inline-start: 50%;
+    inset-block-start: calc((100% - var(--sheet-peek)) / 2);
+  }
+}

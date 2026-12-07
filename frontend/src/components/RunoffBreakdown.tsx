@@ -1,7 +1,7 @@
 /**
  * "Куда ушла вода" (DESIGN.md §10.3): the runoff split of an area with outlets — rivers, assumed
  * street drains, the boundary, the street. The assumption is shown three ways: hatched segment,
- * dashed swatch, the "ДОПУЩЕНИЕ" badge; above 50 % a plain-text caveat follows the list.
+ * dashed swatch, the "ДОПУЩЕНИЕ" badge; above 50 % a plain-text caveat follows the bar.
  */
 import { useId } from 'react';
 import { Info } from 'lucide-react';
@@ -68,6 +68,17 @@ export function RunoffBreakdown({ breakdown, pending }: RunoffBreakdownProps) {
           (volumes[i] ?? 0) > 0 ? <span key={p} className={`drain-split__seg is-${p}`} style={{ flexGrow: volumes[i] }} data-testid={`drain-seg-${p}`} /> : null,
         )}
       </div>
+      {/* the caveat sits right under the bar: on a low panel it must not be the line that gets cut off */}
+      {assumedShare > ASSUMED_CAVEAT_SHARE && (
+        <p className="drain-split__caveat" data-testid="drain-caveat">
+          <Info size={14} strokeWidth={1.75} aria-hidden="true" />
+          <span>
+            {t('drain.caveat.before')}
+            <span className="drain-split__caveat-num num">{fmtNum(assumedShare * 100)}{' '}%</span>
+            {t('drain.caveat.after')}
+          </span>
+        </p>
+      )}
       <dl className="drain-split__rows">
         {PARTS.map((p, i) => (
           <div key={p} className="drain-row" data-testid={`drain-row-${p}`}>
@@ -91,16 +102,6 @@ export function RunoffBreakdown({ breakdown, pending }: RunoffBreakdownProps) {
       <p id={badgeHintId} className="visually-hidden">
         {t('assumed.title')}
       </p>
-      {assumedShare > ASSUMED_CAVEAT_SHARE && (
-        <p className="drain-split__caveat" data-testid="drain-caveat">
-          <Info size={14} strokeWidth={1.75} aria-hidden="true" />
-          <span>
-            {t('drain.caveat.before')}
-            <span className="drain-split__caveat-num num">{fmtNum(assumedShare * 100)}{' '}%</span>
-            {t('drain.caveat.after')}
-          </span>
-        </p>
-      )}
     </div>
   );
 }
