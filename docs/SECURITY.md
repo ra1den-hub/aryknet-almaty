@@ -22,7 +22,7 @@
 **Frontend и инфраструктура**
 - Заголовки nginx: `Content-Security-Policy` (с `frame-ancestors`), `X-Content-Type-Options`, `Referrer-Policy`, `server_tokens off`.
 - Контейнеры не от root: backend — отдельный пользователь, frontend — `nginx-unprivileged`.
-- 0 внешних запросов с фронта во время работы: граф, данные и подложка карты — локальные файлы.
+- Единственный внешний хост фронта — `https://tiles.openfreemap.org` (векторные тайлы подложки города, разрешён в CSP `connect-src`). Граф, данные района, шрифты и код — локальные файлы. `VITE_BASEMAP=off` убирает и этот запрос (хост не попадает в бандл).
 - CI: токен только на чтение (`contents: read`), без `pull_request_target` и секретов.
 
 ## Этап 2: обязательные требования

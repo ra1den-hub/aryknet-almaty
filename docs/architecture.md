@@ -43,7 +43,7 @@ flowchart LR
   subgraph fe["Браузер"]
     UI[React UI] --> TS[TS-движок src/engine]
     TS --> MAP[MapLibre: арыки, потоки, зоны]
-    TILES[(CARTO Dark Matter, растр)] -. опционально .-> MAP
+    TILES[(OpenFreeMap, вектор)] -. онлайн, опционально .-> MAP
   end
   subgraph be["Backend :8000"]
     API[FastAPI] --> PY[graph_engine.py]
@@ -387,3 +387,12 @@ docker compose up --build                            # frontend :5173, backend :
 - `clean_35`: цель — 0 зон; допустимо ≤ 1 зоны уровня 1 с записью в model_card.
 - Проект пока живёт подпапкой репозитория студии и переносится в отдельный репозиторий (`git subtree split --prefix=aryknet-almaty`, история сохраняется); CI — `aryknet-almaty/.github/workflows/ci.yml`, после выноса это корень репозитория.
 - Поля из `DESIGN.md` (`demo.clogSegmentId` → `scenarios.json`, `q_surface` → `surface_links[].flow_lps`, `Q_ref`) согласуются с контрактом §6.3; источник правды — этот документ.
+
+## 17. Подложка города и скорость загрузки (решение Рэй, 2026-12-07)
+
+Заменяет решения о подложке в §8, §13 и §15.
+
+- CARTO отказался работать без ключа (водяной знак на тайлах), поэтому растровой подложки нет.
+- Под локальным стилем лежит **векторная подложка OpenFreeMap** (`https://tiles.openfreemap.org/planet`, схема OpenMapTiles, без ключа). Рисуются только слои fill/line теми же цветами, что и локальные улицы и здания, без glyphs и sprites. Подложка добавляется после события `load`, поэтому первый кадр её не ждёт. Без сети она тихо скрывается. Флаг сборки `VITE_BASEMAP=off|openfreemap`, по умолчанию `openfreemap`.
+- **CSP:** `connect-src 'self' https://tiles.openfreemap.org` (`frontend/public/_headers`, `frontend/nginx.conf`). Других внешних хостов нет.
+- **Скорость:** каркас страницы и рабочие панели видны сразу, на месте карты показывается лоадер. MapLibre вынесен в отдельный чанк. Данные, чанк карты и воркер грузятся параллельно (`preloadMap()`); с главной они подгружаются заранее, в idle и при наведении на «Открыть карту».
