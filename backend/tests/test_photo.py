@@ -23,7 +23,14 @@ from app import main, photo_ai
 from app.main import PHOTO_MAX_BODY_BYTES, app, get_photo_analyzer, photo_limiter
 from app.paths import DATA_DIR, GRAPH_FILE
 from app.photo_image import MAX_PHOTO_BYTES, MAX_SIDE_PX, UnsupportedImage, validate_and_sanitize
-from app.photo_limits import DEFAULT_DAILY_LIMIT, PhotoLimiter, daily_limit_from_env
+from app.photo_limits import (
+    DEFAULT_DAILY_LIMIT,
+    DEFAULT_DAILY_PER_IP,
+    PhotoLimiter,
+    client_key,
+    daily_limit_from_env,
+    daily_per_ip_from_env,
+)
 from app.photo_rules import ATTACH_MAX_M, PHOTO_CLASSES, ArykIndex, compute_verdicts
 
 ORIGIN = "http://localhost:5173"
@@ -114,12 +121,12 @@ def fake() -> FakeClient:
 @pytest.fixture()
 def client(fake: FakeClient):
     photo_limiter.reset()
-    saved_limit = photo_limiter.daily_limit
+    saved_limit, saved_per_ip = photo_limiter.daily_limit, photo_limiter.daily_per_ip
     app.dependency_overrides[get_photo_analyzer] = lambda: photo_ai.ClaudePhotoAnalyzer(fake)  # type: ignore[arg-type]
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.pop(get_photo_analyzer, None)
-    photo_limiter.daily_limit = saved_limit
+    photo_limiter.daily_limit, photo_limiter.daily_per_ip = saved_limit, saved_per_ip
     photo_limiter.reset()
 
 
@@ -502,9 +509,9 @@ def test_limiter_window_and_reset_by_day():
     assert lim.hit_ip("b") == 0          # per IP
     now[0] = 61.0
     assert lim.hit_ip("a") == 0          # window slid
-    assert lim.take_daily() and not lim.take_daily()
+    assert lim.take_daily("a") and not lim.take_daily("b")  # the server-wide budget
     day[0] = __import__("datetime").date(2026, 12, 8)
-    assert lim.take_daily()              # new UTC day
+    assert lim.take_daily("a")           # new UTC day
 
 
 def test_daily_limit_env_parsing():
@@ -515,6 +522,65 @@ def test_daily_limit_env_parsing():
     for bad in ("-1", "abc", "1.5"):
         with pytest.raises(ValueError):
             daily_limit_from_env(bad)
+
+
+def test_429_daily_quota_per_ip(client, fake):
+    photo_limiter.daily_per_ip = 2
+    assert post_photo(client, jpeg_bytes()).status_code == 200
+    assert post_photo(client, jpeg_bytes()).status_code == 200
+    r = post_photo(client, jpeg_bytes(), headers={"Origin": ORIGIN})
+    assert r.status_code == 429
+    assert r.json() == {"detail": "daily_limit_reached"}  # same code as the server-wide budget
+    assert 1 <= int(r.headers["retry-after"]) <= 86400
+    assert len(fake.calls) == 2
+
+
+def test_daily_quota_per_ip_and_server_budget_are_taken_together():
+    day = __import__("datetime").date(2026, 12, 7)
+    lim = PhotoLimiter(daily_limit=3, daily_per_ip=2, today=lambda: day)
+    assert lim.take_daily("198.51.100.1") and lim.take_daily("198.51.100.1")
+    assert not lim.take_daily("198.51.100.1")   # its quota, and the refusal spends nothing...
+    assert lim.take_daily("198.51.100.2")       # ...so the server budget still has the third call
+    assert not lim.take_daily("198.51.100.3")   # server budget gone: refused, its own quota untouched
+    lim.daily_limit = 10
+    assert lim.take_daily("198.51.100.3") and lim.take_daily("198.51.100.3")
+
+
+def test_ipv6_is_limited_per_64():
+    day = __import__("datetime").date(2026, 12, 7)
+    lim = PhotoLimiter(per_minute=2, daily_limit=100, daily_per_ip=2, clock=lambda: 0.0, today=lambda: day)
+    a1, a2, other = "2001:db8:1:2::1", "2001:db8:1:2:ffff:ffff:ffff:fffe", "2001:db8:1:3::1"
+    assert lim.hit_ip(a1) == 0 and lim.hit_ip(a2) == 0
+    assert lim.hit_ip("2001:db8:1:2::abcd") > 0    # third address in the same /64: rate limited
+    assert lim.hit_ip(other) == 0                  # the next /64 is someone else
+    assert lim.take_daily(a1) and lim.take_daily(a2)
+    assert not lim.take_daily("2001:0db8:0001:0002:0:0:0:9")
+    assert lim.take_daily(other)
+
+
+def test_client_key():
+    assert client_key("203.0.113.5") == "203.0.113.5"
+    assert client_key("::ffff:203.0.113.5") == "203.0.113.5"  # IPv4-mapped counts as the IPv4 address
+    assert client_key("2001:db8:1:2:3:4:5:6") == "2001:db8:1:2::/64"
+    assert client_key("2001:DB8:1:2::") == "2001:db8:1:2::/64"
+    assert client_key("::1") == "::/64"
+    assert client_key("testclient") == "testclient"  # not an address: as is
+
+
+def test_daily_per_ip_env_parsing():
+    assert daily_per_ip_from_env(None) == DEFAULT_DAILY_PER_IP == 25
+    assert daily_per_ip_from_env("  ") == 25
+    assert daily_per_ip_from_env(" 7 ") == 7
+    assert daily_per_ip_from_env("0") == 0
+    for bad in ("-1", "abc", "1.5", "1e3"):
+        with pytest.raises(ValueError, match="ARYKNET_PHOTO_DAILY_PER_IP"):
+            daily_per_ip_from_env(bad)
+
+
+def test_bad_daily_per_ip_env_fails_the_start(monkeypatch):
+    monkeypatch.setenv("ARYKNET_PHOTO_DAILY_PER_IP", "many")
+    with pytest.raises(ValueError, match="ARYKNET_PHOTO_DAILY_PER_IP"):
+        PhotoLimiter()
 
 
 # ------------------------------------------------------------------ uploads: slots and timeout (SEC-02)

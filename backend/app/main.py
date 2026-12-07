@@ -248,7 +248,8 @@ def simulate(body: SimulateRequest):
 
 # ------------------------------------------------------------------ POST /analyze-photo (stage 2)
 
-photo_limiter = PhotoLimiter()  # reads ARYKNET_PHOTO_DAILY_LIMIT at import: a bad value fails the start
+# Reads ARYKNET_PHOTO_DAILY_LIMIT and ARYKNET_PHOTO_DAILY_PER_IP at import: a bad value fails the start.
+photo_limiter = PhotoLimiter()
 
 
 def get_photo_analyzer() -> photo_ai.PhotoAnalyzer | None:
@@ -361,7 +362,7 @@ async def analyze_photo(
             return _detail(415, "unsupported_image")
         finally:
             del raw
-        if not photo_limiter.take_daily():
+        if not photo_limiter.take_daily(ip):
             return _detail(429, "daily_limit_reached", photo_limiter.seconds_to_utc_midnight())
         try:
             ai = await analyzer.analyze(sanitized.jpeg)
