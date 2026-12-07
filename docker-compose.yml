@@ -1,4 +1,5 @@
 # docker compose up --build  ->  frontend http://127.0.0.1:5173, backend http://127.0.0.1:8000 (loopback only)
+# VITE_API_URL (build-arg of the frontend, default http://localhost:8000) also sets the nginx CSP connect-src.
 # The frontend must stay on port 5173: backend CORS allows only localhost/127.0.0.1:5173.
 services:
   backend:
@@ -32,6 +33,10 @@ services:
     build:
       context: .
       dockerfile: frontend/Dockerfile
+      args:
+        # Requests go from the host browser, not from the container: loopback, not the service name.
+        # Baked into the bundle and into the nginx CSP connect-src (rebuild after changing).
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
     ports:
       - "127.0.0.1:5173:8080"
     depends_on:

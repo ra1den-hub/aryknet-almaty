@@ -404,5 +404,12 @@ docker compose up --build                            # frontend :5173, backend :
 
 - CARTO отказался работать без ключа (водяной знак на тайлах), поэтому растровой подложки нет.
 - Под локальным стилем лежит **векторная подложка OpenFreeMap** (`https://tiles.openfreemap.org/planet`, схема OpenMapTiles, без ключа). Рисуются только слои fill/line теми же цветами, что и локальные улицы и здания, без glyphs и sprites. Подложка добавляется после события `load`, поэтому первый кадр её не ждёт. Без сети она тихо скрывается. Флаг сборки `VITE_BASEMAP=off|openfreemap`, по умолчанию `openfreemap`.
-- **CSP:** `connect-src 'self' https://tiles.openfreemap.org` (`frontend/public/_headers`, `frontend/nginx.conf`). Других внешних хостов нет.
+- **CSP:** `connect-src 'self' https://tiles.openfreemap.org` (`frontend/public/_headers`, `frontend/nginx.conf`). Это базовый набор; `Permissions-Policy: geolocation=(self)` (широта и долгота для проверки фото), `camera=()` остаётся: фото снимает `<input capture>`, а не `getUserMedia`.
+
+
+### 17.1 Адрес API в сборке и CSP (деплой, Рокси, 2026-12-07)
+
+- **Docker/compose.** `VITE_API_URL` — build-arg `frontend/Dockerfile` (в compose по умолчанию `http://localhost:8000`: запросы идут из браузера хоста, а не из контейнера; переопределяется переменной окружения при `docker compose build`). Один и тот же адрес попадает в бандл и, одним origin без пути, в `connect-src` nginx: `frontend/nginx.conf` — шаблон, его при сборке образа рендерит `envsubst` (только `${CSP_CONNECT_EXTRA}`). Без `VITE_API_URL` в `connect-src` ничего не добавляется. Некорректное значение (не `http(s)://host[:port][/path]`) ломает сборку. Рендер при сборке, а не при старте, потому что контейнер работает с `read_only: true`. Адрес меняется только пересборкой образа.
+- **Netlify.** Хостинг backend не выбран, поэтому в `_headers` API-хоста нет, а сборка без `VITE_API_URL` сразу уходит в ручную оценку. Когда хост появится: (1) добавить его origin в `connect-src` в `frontend/public/_headers`, (2) задать `VITE_API_URL` в переменных окружения сборки Netlify, (3) добавить адрес сайта в CORS backend (`CORS_ORIGINS` в `backend/app/main.py`, Мику).
+- **CORS и compose.** Frontend слушает `127.0.0.1:5173` (порт 5173 закреплён в compose), оба варианта (`localhost`/`127.0.0.1`) есть в `CORS_ORIGINS`; менять backend не нужно.
 - **Скорость:** каркас страницы и рабочие панели видны сразу, на месте карты показывается лоадер. MapLibre вынесен в отдельный чанк. Данные, чанк карты и воркер грузятся параллельно (`preloadMap()`); с главной они подгружаются заранее, в idle и при наведении на «Открыть карту».
