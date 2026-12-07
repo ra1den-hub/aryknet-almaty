@@ -70,7 +70,7 @@ test('offline: hard network loss after load (context offline) does not break int
   expect(watch.errors).toEqual([]);
 });
 
-test('photo button and chat stub: no external request, no file input while the panel is closed', async ({ page, baseURL }) => {
+test('chat stub and photo panel: no external request, no file input while the panel is closed, nothing sent without a server', async ({ page, baseURL }) => {
   const origin = new URL(baseURL!).origin;
   await openMap(page);
   await settledBasemap(page);
@@ -98,4 +98,17 @@ test('photo button and chat stub: no external request, no file input while the p
   expect(await page.locator('textarea').count()).toBe(0);
   await page.waitForLoadState('networkidle');
   expect(requests).toEqual([]);
+
+  // photo panel (the default build has no VITE_API_URL): lazy chunk is a same-origin GET, nothing else
+  await page.getByTestId('photo-open').click();
+  await expect(page.getByTestId('photo-panel')).toBeVisible();
+  await page.getByTestId('photo-file').setInputFiles('../data/photos/p03.jpg');
+  await expect(page.getByTestId('photo-preview')).toBeVisible();
+  await expect(page.getByTestId('photo-no-server')).toBeVisible();
+  await expect(page.getByTestId('photo-submit')).toHaveCount(0);
+  await page.waitForLoadState('networkidle');
+  const nonGet = requests.filter((r) => !r.startsWith('GET '));
+  const external = requests.filter((r) => !r.includes('localhost'));
+  expect(nonGet).toEqual([]);
+  expect(external).toEqual([]);
 });

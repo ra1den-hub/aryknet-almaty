@@ -6,19 +6,21 @@
  * geolocation result), the simulation state and the camera.
  */
 import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
-import { Camera, ImagePlus, LoaderCircle, LocateFixed, MapPin, RotateCcw, TriangleAlert, X } from 'lucide-react';
+import { Camera, EyeOff, ImagePlus, LoaderCircle, LocateFixed, MapPin, RotateCcw, TriangleAlert, X } from 'lucide-react';
 import { AREA_IDS } from '../data/areas';
 import { loadOutline } from '../data/dataset';
 import type { AreaOutline, Dataset } from '../data/types';
 import type { LonLat } from '../engine/types';
 import { useI18n, type MessageKey } from '../i18n/i18n';
+import { useCountdown } from '../hooks/useCountdown';
 import { useMediaQuery, useReducedMotion } from '../hooks/useMediaQuery';
 import { fmtNum, withUnit } from '../lib/format';
 import { arykStreet } from '../lib/labels';
+import { scrollBehavior } from '../lib/reveal';
 import { analyzePhoto, MANUAL_FALLBACK, PHOTO_API_URL, type PhotoErrorKind } from './api';
 import type { PhotoAnalysis } from './contract';
 import { checkPhotoFile, fileSizeParts, PHOTO_ACCEPT, type PhotoFileProblem } from './file';
-import { locatePlace, placeFromAnalysis, type PhotoPlace, type PlaceContext } from './place';
+import { appliedKey, locatePlace, placeFromAnalysis, type PhotoPlace, type PlaceContext } from './place';
 import { ManualEstimate } from './ManualEstimate';
 import { VerdictCard } from './VerdictCard';
 import './photo.css';
@@ -36,6 +38,8 @@ export interface PhotoPanelProps {
   dataset: Dataset;
   /** Current clog overrides of the simulation (to show whether the photo's clog is applied). */
   clog: Readonly<Record<string, number>>;
+  /** Flood zones of the current model run; null while it is being recalculated. */
+  floodZones: number | null;
   point: LonLat | null;
   picking: boolean;
   mobile: boolean;
@@ -50,6 +54,8 @@ export interface PhotoPanelProps {
   /** Short title of an area ("Алмалинский район"). */
   areaTitle: (area: string) => string;
   onUndo: (edgeId: string) => void;
+  /** Outside the pilot area: fold the panel away and look at the point on the map. */
+  onShowOnMap: () => void;
   onClose: () => void;
   /** Override for tests and stories; defaults to `VITE_API_URL`. */
   apiUrl?: string | null;
@@ -59,13 +65,15 @@ type Check =
   | { status: 'idle' }
   | { status: 'loading' }
   | { status: 'done'; analysis: PhotoAnalysis; at: LonLat | null }
-  | { status: 'error'; error: PhotoErrorKind; code?: number; retryAfterS?: number };
+  | { status: 'error'; error: PhotoErrorKind; code?: number; retryAfterS?: number; retryAt: number | null };
 
 type GeoState = 'idle' | 'locating' | 'denied' | 'unavailable' | 'unsupported';
+type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
 
 const GEO_OPTIONS: PositionOptions = { enableHighAccuracy: true, timeout: 15_000, maximumAge: 60_000 };
 const COORD_DIGITS = 5;
 const APPLY_EPS = 1e-6;
+const MS_PER_S = 1000;
 
 const FILE_PROBLEM_KEY: Record<PhotoFileProblem, MessageKey> = {
   type: 'photo.file.type',
@@ -80,11 +88,13 @@ const GEO_ERROR_KEY: Partial<Record<GeoState, MessageKey>> = {
 };
 
 /** "30 с" / "2 мин" / "5 ч", rounded up: the user should not come back too early. */
-function retryAfterText(seconds: number, t: (key: MessageKey, vars?: Record<string, string | number>) => string): string {
+function retryAfterText(seconds: number, t: Translate): string {
   if (seconds < 60) return t('photo.retryAfter.s', { n: Math.max(1, Math.ceil(seconds)) });
   if (seconds < 3600) return t('photo.retryAfter.min', { n: Math.ceil(seconds / 60) });
   return t('photo.retryAfter.h', { n: Math.ceil(seconds / 3600) });
 }
+
+const pointText = (at: LonLat, t: Translate) => t('photo.place.point', { lat: fmtNum(at[1], COORD_DIGITS), lon: fmtNum(at[0], COORD_DIGITS) });
 
 const samePoint = (a: LonLat | null, b: LonLat | null) => a === b || (a !== null && b !== null && a[0] === b[0] && a[1] === b[1]);
 
@@ -103,7 +113,25 @@ function usePreviewUrl(file: File | null): string | null {
 }
 
 export default function PhotoPanel(props: PhotoPanelProps) {
-  const { id, dataset, clog, point, picking, mobile, onPickStart, onPickCancel, onPoint, onPin, onApply, onApplyElsewhere, areaTitle, onUndo, onClose } = props;
+  const {
+    id,
+    dataset,
+    clog,
+    floodZones,
+    point,
+    picking,
+    mobile,
+    onPickStart,
+    onPickCancel,
+    onPoint,
+    onPin,
+    onApply,
+    onApplyElsewhere,
+    areaTitle,
+    onUndo,
+    onShowOnMap,
+    onClose,
+  } = props;
   const apiUrl = props.apiUrl === undefined ? PHOTO_API_URL : props.apiUrl;
   const { t, lang } = useI18n();
   const { graph } = dataset;
@@ -127,6 +155,8 @@ export default function PhotoPanel(props: PhotoPanelProps) {
   const preview = usePreviewUrl(file);
   const others = useOtherOutlines(dataset.area, dataset.isMock);
   const ctx = useMemo<PlaceContext>(() => ({ area: dataset.area, graph, outline: dataset.outline, others }), [dataset.area, graph, dataset.outline, others]);
+  /** 429 with Retry-After: "Проверить" waits, counting down. */
+  const waitS = useCountdown(check.status === 'error' ? check.retryAt : null);
 
   useEffect(() => {
     alive.current = true;
@@ -144,16 +174,19 @@ export default function PhotoPanel(props: PhotoPanelProps) {
     const answer = answerRef.current;
     if (!answer) return;
     answer.querySelector<HTMLElement>('[data-focus-target]')?.focus({ preventScroll: true });
-    answer.scrollIntoView({ block: 'start', behavior: reducedMotion ? 'auto' : 'smooth' });
+    answer.scrollIntoView({ block: 'start', behavior: scrollBehavior(reducedMotion) });
   }, [check, reducedMotion]);
 
   // --- what is shown -----------------------------------------------------------------
+  const noServer = apiUrl === null;
   const analysis = check.status === 'done' ? check.analysis : null;
-  const aiOff = apiUrl === null || (check.status === 'error' && MANUAL_FALLBACK.has(check.error));
+  const aiOff = noServer || (check.status === 'error' && MANUAL_FALLBACK.has(check.error));
   const needsManualK = analysis !== null && analysis.verdict !== 'not_aryk' && analysis.k_clog === null;
   // the AI is out for today: the error says so, and the manual estimate is right under it
   const dailyLimit = check.status === 'error' && check.error === 'daily_limit';
   const manual = file !== null && (aiOff || needsManualK || dailyLimit);
+  /** After a verdict the form folds into one row and the verdict leads the panel. */
+  const folded = analysis !== null && file !== null;
 
   const place = useMemo<PhotoPlace>(() => {
     if (check.status === 'done' && samePoint(check.at, point)) return placeFromAnalysis(ctx, check.analysis.location, point);
@@ -208,18 +241,21 @@ export default function PhotoPanel(props: PhotoPanelProps) {
   };
 
   const submit = async () => {
-    if (!file || !consent || apiUrl === null) return;
+    if (!file || !consent || apiUrl === null || waitS > 0) return;
     cancelRequest();
     const controller = new AbortController();
     abortRef.current = controller;
     const at = point;
     setCheck({ status: 'loading' });
-    const outcome = await analyzePhoto({ apiUrl, photo: file, at, signal: controller.signal });
+    const outcome = await analyzePhoto({ apiUrl, photo: file, at, lang, signal: controller.signal });
     if (!alive.current || controller.signal.aborted) return;
     abortRef.current = null;
     if (outcome.ok) setCheck({ status: 'done', analysis: outcome.analysis, at });
     else if (outcome.error === 'aborted') setCheck({ status: 'idle' });
-    else setCheck({ status: 'error', error: outcome.error, code: outcome.status, retryAfterS: outcome.retryAfterS });
+    else {
+      const retryAt = outcome.retryAfterS === undefined ? null : Date.now() + outcome.retryAfterS * MS_PER_S;
+      setCheck({ status: 'error', error: outcome.error, code: outcome.status, retryAfterS: outcome.retryAfterS, retryAt });
+    }
   };
 
   const cancel = () => {
@@ -244,7 +280,8 @@ export default function PhotoPanel(props: PhotoPanelProps) {
   // --- pieces --------------------------------------------------------------------------
   const size = file ? fileSizeParts(file.size) : null;
   const loading = check.status === 'loading';
-  const canSubmit = file !== null && consent && !loading;
+  const canSubmit = file !== null && consent && !loading && waitS === 0;
+  const submitText = waitS > 0 ? t('photo.submit.wait', { time: retryAfterText(waitS, t) }) : t(folded ? 'photo.submit.again' : 'photo.submit');
   const street = place.kind === 'area' ? arykStreet(graph, place.edgeId, lang) : '';
   const isApplied = (k: number) => place.kind === 'area' && Math.abs((clog[place.edgeId] ?? Number.NaN) - k) < APPLY_EPS;
 
@@ -254,6 +291,9 @@ export default function PhotoPanel(props: PhotoPanelProps) {
       k={k}
       street={street}
       applied={k !== null && isApplied(k)}
+      // nothing to fix: applying is possible, but it is not the main action
+      quiet={analysis?.verdict === 'ok'}
+      floodZones={floodZones}
       cityText={t(analysis ? 'photo.place.city' : 'photo.place.cityManual')}
       otherTitle={otherTitle}
       onApply={() => {
@@ -262,7 +302,28 @@ export default function PhotoPanel(props: PhotoPanelProps) {
         else if (place.kind === 'other') onApplyElsewhere(place.area, place.edgeId, k, place.at);
       }}
       onUndo={() => place.kind === 'area' && onUndo(place.edgeId)}
+      onPickStart={onPickStart}
+      onShowOnMap={onShowOnMap}
     />
+  );
+
+  const submitButton = (
+    <button
+      type="button"
+      className={`btn btn-lg photo-submit ${folded ? 'btn-secondary' : 'btn-primary'}`}
+      onClick={() => void submit()}
+      disabled={!canSubmit}
+      aria-describedby={canSubmit || folded ? undefined : submitHintId}
+      data-testid="photo-submit"
+    >
+      {submitText}
+    </button>
+  );
+
+  const clearPoint = (
+    <button type="button" className="btn-ghost" onClick={() => onPoint(null)} disabled={loading} data-testid="photo-clear-point">
+      {t('photo.place.clear')}
+    </button>
   );
 
   return (
@@ -280,169 +341,188 @@ export default function PhotoPanel(props: PhotoPanelProps) {
           <Camera size={20} strokeWidth={1.75} aria-hidden="true" />
           {t('photo.title')}
         </h2>
-        <button type="button" className="btn-icon btn-icon--sm" aria-label={t('photo.close')} onClick={onClose} data-testid="photo-close">
+        <button type="button" className="btn-icon photo-panel__close" aria-label={t('photo.close')} onClick={onClose} data-testid="photo-close">
           <X size={20} strokeWidth={1.75} aria-hidden="true" />
         </button>
       </header>
       <div className="photo-panel__body">
-        <p className="photo-panel__intro">{t('photo.intro')}</p>
+        {/* without a backend the panel says so first: nothing here promises the AI */}
+        {noServer && (
+          <p className="photo-notice" data-testid="photo-no-server">
+            {t('photo.noServer')}
+          </p>
+        )}
+        {!folded && <p className="photo-panel__intro">{t(noServer ? 'photo.intro.manual' : 'photo.intro')}</p>}
 
-        {/* 1. photo ----------------------------------------------------------------------- */}
-        <section className="photo-step" aria-label={t('photo.step.photo')}>
-          <h3 className="label">{t('photo.step.photo')}</h3>
-          <input
-            ref={pickInput}
-            type="file"
-            accept={PHOTO_ACCEPT}
-            className="visually-hidden"
-            tabIndex={-1}
-            aria-hidden="true"
-            onChange={onFile}
-            data-testid="photo-file"
-          />
-          <input
-            ref={cameraInput}
-            type="file"
-            accept={PHOTO_ACCEPT}
-            capture="environment"
-            className="visually-hidden"
-            tabIndex={-1}
-            aria-hidden="true"
-            onChange={onFile}
-            data-testid="photo-camera"
-          />
-          {file && preview ? (
-            <figure className="photo-preview">
-              <img src={preview} alt={t('photo.preview')} className="photo-preview__img" data-testid="photo-preview" />
-              <figcaption className="photo-preview__meta">
-                <span className="photo-preview__name">{file.name}</span>
-                {size && <span className="num">{t(size.unit === 'mb' ? 'photo.size.mb' : 'photo.size.kb', { size: fmtNum(size.value, size.digits) })}</span>}
-              </figcaption>
-            </figure>
-          ) : null}
-          <div className="photo-actions">
-            {touch && (
-              <button type="button" className="btn btn-secondary" onClick={() => cameraInput.current?.click()} disabled={loading} data-testid="photo-camera-button">
-                <Camera size={16} strokeWidth={1.75} aria-hidden="true" />
-                {t('photo.camera')}
+        <input
+          ref={pickInput}
+          type="file"
+          accept={PHOTO_ACCEPT}
+          className="visually-hidden"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={onFile}
+          data-testid="photo-file"
+        />
+        <input
+          ref={cameraInput}
+          type="file"
+          accept={PHOTO_ACCEPT}
+          capture="environment"
+          className="visually-hidden"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={onFile}
+          data-testid="photo-camera"
+        />
+
+        {folded ? (
+          /* steps 1–3 after the verdict: one row (photo, place), the verdict leads the panel */
+          <div className="photo-summary" data-testid="photo-summary">
+            {preview && <img src={preview} alt={t('photo.preview')} className="photo-summary__thumb" data-testid="photo-preview" />}
+            <div className="photo-summary__body">
+              <p className="photo-summary__place num" data-testid="photo-point">
+                <span>{point ? pointText(point, t) : t('photo.summary.noPlace')}</span>
+                {point && clearPoint}
+              </p>
+              <button type="button" className="btn-ghost photo-summary__replace" onClick={() => pickInput.current?.click()} data-testid="photo-replace">
+                <ImagePlus size={16} strokeWidth={1.75} aria-hidden="true" />
+                {t('photo.summary.replace')}
               </button>
-            )}
-            <button type="button" className="btn btn-secondary" onClick={() => pickInput.current?.click()} disabled={loading} data-testid="photo-pick">
-              <ImagePlus size={16} strokeWidth={1.75} aria-hidden="true" />
-              {t(file ? 'photo.replace' : 'photo.pick')}
-            </button>
+            </div>
           </div>
-          {!file && <p className="photo-hint">{t('photo.formats')}</p>}
-          {fileProblem && (
-            <p className="form-error" role="alert" data-testid="photo-file-error">
-              <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" />
-              {t(FILE_PROBLEM_KEY[fileProblem])}
-            </p>
-          )}
-        </section>
-
-        {/* 2. place ----------------------------------------------------------------------- */}
-        <section className="photo-step" aria-label={t('photo.step.place')}>
-          <h3 className="label">
-            {t('photo.step.place')} <span className="photo-step__optional">· {t('photo.place.optional')}</span>
-          </h3>
-          {picking ? (
-            <div className="photo-picking" role="status" data-testid="photo-picking">
-              <MapPin size={16} strokeWidth={1.75} aria-hidden="true" />
-              <span>{t('photo.place.picking')}</span>
-              <button type="button" className="btn-ghost" onClick={onPickCancel}>
-                {t('photo.place.cancel')}
-              </button>
-            </div>
-          ) : (
-            <div className="photo-actions">
-              <button type="button" className="btn btn-secondary" onClick={onPickStart} disabled={loading} data-testid="photo-place-map">
-                <MapPin size={16} strokeWidth={1.75} aria-hidden="true" />
-                {t('photo.place.map')}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={locate}
-                disabled={loading || geo === 'locating'}
-                aria-busy={geo === 'locating' || undefined}
-                data-testid="photo-place-geo"
-              >
-                {geo === 'locating' ? (
-                  <LoaderCircle size={16} strokeWidth={1.75} className="spin" aria-hidden="true" />
-                ) : (
-                  <LocateFixed size={16} strokeWidth={1.75} aria-hidden="true" />
+        ) : (
+          <>
+            {/* 1. photo ----------------------------------------------------------------------- */}
+            <section className="photo-step" aria-label={t('photo.step.photo')}>
+              <h3 className="label">{t('photo.step.photo')}</h3>
+              {file && preview ? (
+                <figure className="photo-preview">
+                  <img src={preview} alt={t('photo.preview')} className="photo-preview__img" data-testid="photo-preview" />
+                  <figcaption className="photo-preview__meta">
+                    <span className="photo-preview__name">{file.name}</span>
+                    {size && <span className="num">{t(size.unit === 'mb' ? 'photo.size.mb' : 'photo.size.kb', { size: fmtNum(size.value, size.digits) })}</span>}
+                  </figcaption>
+                </figure>
+              ) : null}
+              <div className="photo-actions">
+                {touch && (
+                  <button type="button" className="btn btn-secondary" onClick={() => cameraInput.current?.click()} disabled={loading} data-testid="photo-camera-button">
+                    <Camera size={16} strokeWidth={1.75} aria-hidden="true" />
+                    {t('photo.camera')}
+                  </button>
                 )}
-                {t('photo.place.geo')}
-              </button>
-            </div>
-          )}
-          {point ? (
-            <p className="photo-point num" data-testid="photo-point">
-              {t('photo.place.point', { lat: fmtNum(point[1], COORD_DIGITS), lon: fmtNum(point[0], COORD_DIGITS) })}
-              <button type="button" className="btn-ghost" onClick={() => onPoint(null)} disabled={loading}>
-                {t('photo.place.clear')}
-              </button>
-            </p>
-          ) : (
-            <p className="photo-hint">
-              {geo === 'locating' ? t('photo.place.locating') : `${t('photo.place.geoNote')} ${t('photo.place.why')}`}
-            </p>
-          )}
-          {GEO_ERROR_KEY[geo] && (
-            <p className="form-error" role="alert" data-testid="photo-geo-error">
-              <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" />
-              {t(GEO_ERROR_KEY[geo] as MessageKey)}
-            </p>
-          )}
-        </section>
-
-        {/* 3. consent and check (only with a backend) --------------------------------------- */}
-        {apiUrl !== null && !aiOff && (
-          <section className="photo-step">
-            <div className="checkbox">
-              <input
-                id={consentId}
-                type="checkbox"
-                checked={consent}
-                onChange={(e) => setConsent(e.target.checked)}
-                disabled={loading}
-                required
-                data-testid="photo-consent"
-              />
-              <label htmlFor={consentId}>{t('photo.consent')}</label>
-            </div>
-            {loading ? (
-              <div className="photo-loading" role="status" data-testid="photo-loading">
-                <LoaderCircle size={20} strokeWidth={1.75} className="spin" aria-hidden="true" />
-                <div className="photo-loading__text">
-                  <span>{t('photo.loading')}</span>
-                  <span className="photo-hint">{t('photo.loading.hint')}</span>
-                </div>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={cancel} data-testid="photo-cancel">
-                  {t('photo.cancel')}
+                <button type="button" className="btn btn-secondary" onClick={() => pickInput.current?.click()} disabled={loading} data-testid="photo-pick">
+                  <ImagePlus size={16} strokeWidth={1.75} aria-hidden="true" />
+                  {t(file ? 'photo.replace' : 'photo.pick')}
                 </button>
               </div>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-lg photo-submit"
-                  onClick={() => void submit()}
-                  disabled={!canSubmit}
-                  aria-describedby={canSubmit ? undefined : submitHintId}
-                  data-testid="photo-submit"
-                >
-                  {t('photo.submit')}
-                </button>
-                {!canSubmit && (
-                  <p id={submitHintId} className="photo-hint">
-                    {t(file ? 'photo.submit.needsConsent' : 'photo.submit.needs')}
-                  </p>
+              {!file && <p className="photo-hint">{t('photo.formats')}</p>}
+              <p className="photo-hint photo-privacy" data-testid="photo-privacy">
+                <EyeOff size={14} strokeWidth={1.75} aria-hidden="true" />
+                {t('photo.privacy')}
+              </p>
+              {fileProblem && (
+                <p className="form-error" role="alert" data-testid="photo-file-error">
+                  <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" />
+                  {t(FILE_PROBLEM_KEY[fileProblem])}
+                </p>
+              )}
+            </section>
+
+            {/* 2. place ----------------------------------------------------------------------- */}
+            <section className="photo-step" aria-label={t('photo.step.place')}>
+              <h3 className="label">
+                {t('photo.step.place')} <span className="photo-step__optional">· {t('photo.place.optional')}</span>
+              </h3>
+              {picking ? (
+                <div className="photo-picking" role="status" data-testid="photo-picking">
+                  <MapPin size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{t('photo.place.picking')}</span>
+                  <button type="button" className="btn-ghost" onClick={onPickCancel}>
+                    {t('photo.place.cancel')}
+                  </button>
+                </div>
+              ) : (
+                <div className="photo-actions">
+                  <button type="button" className="btn btn-secondary" onClick={onPickStart} disabled={loading} data-testid="photo-place-map">
+                    <MapPin size={16} strokeWidth={1.75} aria-hidden="true" />
+                    {t('photo.place.map')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={locate}
+                    disabled={loading || geo === 'locating'}
+                    aria-busy={geo === 'locating' || undefined}
+                    data-testid="photo-place-geo"
+                  >
+                    {geo === 'locating' ? (
+                      <LoaderCircle size={16} strokeWidth={1.75} className="spin" aria-hidden="true" />
+                    ) : (
+                      <LocateFixed size={16} strokeWidth={1.75} aria-hidden="true" />
+                    )}
+                    {t('photo.place.geo')}
+                  </button>
+                </div>
+              )}
+              {point ? (
+                <p className="photo-point num" data-testid="photo-point">
+                  {pointText(point, t)}
+                  {clearPoint}
+                </p>
+              ) : (
+                <p className="photo-hint">
+                  {geo === 'locating' ? t('photo.place.locating') : `${t('photo.place.geoNote')} ${t('photo.place.why')}`}
+                </p>
+              )}
+              {GEO_ERROR_KEY[geo] && (
+                <p className="form-error" role="alert" data-testid="photo-geo-error">
+                  <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" />
+                  {t(GEO_ERROR_KEY[geo] as MessageKey)}
+                </p>
+              )}
+            </section>
+
+            {/* 3. consent and check (only with a backend) --------------------------------------- */}
+            {!aiOff && (
+              <section className="photo-step">
+                <div className="checkbox">
+                  <input
+                    id={consentId}
+                    type="checkbox"
+                    checked={consent}
+                    onChange={(e) => setConsent(e.target.checked)}
+                    disabled={loading}
+                    required
+                    data-testid="photo-consent"
+                  />
+                  <label htmlFor={consentId}>{t('photo.consent')}</label>
+                </div>
+                {loading ? (
+                  <div className="photo-loading" role="status" data-testid="photo-loading">
+                    <LoaderCircle size={20} strokeWidth={1.75} className="spin" aria-hidden="true" />
+                    <div className="photo-loading__text">
+                      <span>{t('photo.loading')}</span>
+                      <span className="photo-hint">{t('photo.loading.hint')}</span>
+                    </div>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={cancel} data-testid="photo-cancel">
+                      {t('photo.cancel')}
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {submitButton}
+                    {!canSubmit && waitS === 0 && (
+                      <p id={submitHintId} className="photo-hint">
+                        {t(file ? 'photo.submit.needsConsent' : 'photo.submit.needs')}
+                      </p>
+                    )}
+                  </>
                 )}
-              </>
+              </section>
             )}
-          </section>
+          </>
         )}
 
         {/* 4. answer --------------------------------------------------------------------------- */}
@@ -470,11 +550,7 @@ export default function PhotoPanel(props: PhotoPanelProps) {
           {manual && (
             <ManualEstimate
               notice={
-                apiUrl === null ? (
-                  <p className="photo-notice" data-testid="photo-no-server">
-                    {t('photo.noServer')}
-                  </p>
-                ) : aiOff ? (
+                !noServer && aiOff ? (
                   <div className="photo-notice" data-testid="photo-unavailable">
                     <p className="photo-notice__title">{t('photo.error.unavailable')}</p>
                     <p>{t('photo.error.unavailable.hint')}</p>
@@ -484,6 +560,8 @@ export default function PhotoPanel(props: PhotoPanelProps) {
               renderOutcome={applyBlock}
             />
           )}
+
+          {folded && submitButton}
 
           {(analysis || manual) && (
             <button type="button" className="btn-ghost photo-again" onClick={reset} data-testid="photo-again">
@@ -520,14 +598,19 @@ interface PlaceOutcomeProps {
   k: number | null;
   street: string;
   applied: boolean;
+  /** "Применить" as a secondary action (the photo shows nothing to fix). */
+  quiet: boolean;
+  floodZones: number | null;
   cityText: string;
   otherTitle: string;
   onApply: () => void;
   onUndo: () => void;
+  onPickStart: () => void;
+  onShowOnMap: () => void;
 }
 
-/** What the photo means for the model at its place: apply (here or in its area), a signal (city) or a hint. */
-function PlaceOutcome({ place, k, street, applied, cityText, otherTitle, onApply, onUndo }: PlaceOutcomeProps) {
+/** What the photo means for the model at its place: apply (here or in its area), a signal (city) or a way to place it. */
+function PlaceOutcome({ place, k, street, applied, quiet, floodZones, cityText, otherTitle, onApply, onUndo, onPickStart, onShowOnMap }: PlaceOutcomeProps) {
   const { t } = useI18n();
   // "apply" and "undo" replace each other: keep keyboard focus on the one that appears
   const toggled = useRef(false);
@@ -537,13 +620,29 @@ function PlaceOutcome({ place, k, street, applied, cityText, otherTitle, onApply
     toggled.current = false;
     actionRef.current?.focus();
   }, [applied]);
-  if (place.kind === 'none') return <p className="photo-hint">{t('photo.place.none')}</p>;
+  if (place.kind === 'none') {
+    return (
+      <div className="photo-apply" data-testid="photo-noplace">
+        <p className="photo-hint">{t('photo.place.why')}</p>
+        <button type="button" className="btn btn-secondary btn-lg" onClick={onPickStart} data-testid="photo-outcome-pick">
+          <MapPin size={16} strokeWidth={1.75} aria-hidden="true" />
+          {t('photo.place.map')}
+        </button>
+      </div>
+    );
+  }
   if (place.kind === 'city') {
     return (
-      <p className="photo-signal" data-testid="photo-city">
-        <MapPin size={16} strokeWidth={1.75} aria-hidden="true" />
-        {cityText}
-      </p>
+      <div className="photo-signal" data-testid="photo-city">
+        <p className="photo-signal__text">
+          <MapPin size={16} strokeWidth={1.75} aria-hidden="true" />
+          {cityText}
+        </p>
+        <button type="button" className="btn-ghost" onClick={onShowOnMap} data-testid="photo-show-on-map">
+          <MapPin size={16} strokeWidth={1.75} aria-hidden="true" />
+          {t('photo.showOnMap')}
+        </button>
+      </div>
     );
   }
   const pct = k === null ? '' : fmtNum(k * 100);
@@ -553,7 +652,7 @@ function PlaceOutcome({ place, k, street, applied, cityText, otherTitle, onApply
         <p className="photo-apply__where">
           <span>{t('photo.place.other', { area: otherTitle })}</span>
         </p>
-        <button type="button" className="btn btn-primary" onClick={onApply} disabled={k === null} data-testid="photo-apply-elsewhere">
+        <button type="button" className={`btn btn-lg ${quiet ? 'btn-secondary' : 'btn-primary'}`} onClick={onApply} disabled={k === null} data-testid="photo-apply-elsewhere">
           {k === null ? t('photo.applyElsewhere', { area: otherTitle }) : `${t('photo.applyElsewhere', { area: otherTitle })} · ${withUnit(pct, t('unit.pct'))}`}
         </button>
       </div>
@@ -568,7 +667,7 @@ function PlaceOutcome({ place, k, street, applied, cityText, otherTitle, onApply
       {applied ? (
         <>
           <p className="photo-apply__done" data-testid="photo-applied">
-            {t('photo.applied', { pct })}
+            {t(appliedKey(floodZones), { pct })}
           </p>
           <button
             ref={actionRef}
@@ -588,7 +687,7 @@ function PlaceOutcome({ place, k, street, applied, cityText, otherTitle, onApply
         <button
           ref={actionRef}
           type="button"
-          className="btn btn-primary"
+          className={`btn btn-lg ${quiet ? 'btn-secondary' : 'btn-primary'}`}
           onClick={() => {
             toggled.current = true;
             onApply();

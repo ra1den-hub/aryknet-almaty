@@ -69,6 +69,7 @@ test('jury path: 10 -> 35 -> clog -> zone -> "Почистить" -> 60 -> photo
   await expect(photo).toBeVisible();
   await expect(photo).toBeEnabled();
   await expect(photo).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(photo).not.toContainText(/скоро/i);
   await expect(page.locator('input[type=file]')).toHaveCount(0);
   await photo.click();
   await expect(page.getByTestId('photo-panel')).toBeVisible();
@@ -78,6 +79,7 @@ test('jury path: 10 -> 35 -> clog -> zone -> "Почистить" -> 60 -> photo
   await expect(page.getByTestId('photo-panel')).toHaveCount(0);
   await expect(page.locator('input[type=file]')).toHaveCount(0);
 
+  // stage 2 chat stub: visible, marked "скоро", inert on the network
   const requests: string[] = [];
   page.on('request', (r) => requests.push(r.url()));
   const chat = page.getByTestId('stub-chat');
@@ -87,6 +89,15 @@ test('jury path: 10 -> 35 -> clog -> zone -> "Почистить" -> 60 -> photo
   await chat.click({ force: true });
   await expect(page.locator('.toasts')).toContainText('этапе 2');
   expect(requests, 'the chat stub must not touch the network').toEqual([]);
+
+  // opening the photo panel again (no server in this build) sends nothing
+  const writes: string[] = [];
+  page.on('request', (r) => r.method() !== 'GET' && writes.push(`${r.method()} ${r.url()}`));
+  await photo.click();
+  await expect(page.getByTestId('photo-panel')).toBeVisible();
+  await expect(page.locator('.toasts')).not.toContainText('этапе 2');
+  await page.waitForLoadState('networkidle');
+  expect(writes, 'opening the photo panel must send nothing').toEqual([]);
 
   expect(watch.errors).toEqual([]);
 });

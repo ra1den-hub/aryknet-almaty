@@ -12,8 +12,10 @@ import { midpoint } from '../lib/geo';
 import { initialSimState, simReducer, toSimInput } from '../state/simState';
 import { analyzePhoto, errorFromResponse, MANUAL_FALLBACK, photoForm, resolveApiUrl, retryAfterSeconds } from './api';
 import { EXPLANATION_MAX, parseAnalysis } from './contract';
-import { checkPhotoFile, PHOTO_MAX_BYTES } from './file';
-import { AREA_EDGE_M, insideArea, locatePlace, nearestAryk, photoFrame, placeFromAnalysis, SNAP_MAX_M, type PlaceContext } from './place';
+import { checkPhotoFile, PHOTO_MAX_BYTES, uploadName } from './file';
+import { AREA_EDGE_M, appliedKey, insideArea, locatePlace, nearestAryk, photoFrame, placeFromAnalysis, SNAP_MAX_M, type PlaceContext } from './place';
+import ru from '../i18n/ru.json';
+import kk from '../i18n/kk.json';
 
 const params = (paramsRaw as ModelParams).runtime;
 const graph = indexGraph(pilotRaw);
@@ -166,15 +168,64 @@ describe('analyzePhoto', () => {
     expect(init?.credentials).toBe('omit');
     const form = init?.body as FormData;
     expect(form.get('consent')).toBe('true');
-    expect(form.get('lat')).toBe('43.245123');
-    expect(form.get('lon')).toBe('76.951235');
+    expect(form.get('lat')).toBe('43.24512');
+    expect(form.get('lon')).toBe('76.95123');
     expect(form.get('photo')).toBeInstanceOf(Blob);
+  });
+
+  it('sends coordinates to 5 decimals (~1 m), not finer', () => {
+    const form = photoForm(photo, [76.951239, 43.245126]);
+    expect(form.get('lat')).toBe('43.24513');
+    expect(form.get('lon')).toBe('76.95124');
+    for (const key of ['lat', 'lon']) expect(String(form.get(key)).split('.')[1]).toHaveLength(5);
+  });
+
+  it('uploads under a neutral name by type, never the original file name', () => {
+    const cases = [
+      ['image/jpeg', 'IMG_20260514_183207.jpg', 'photo.jpg'],
+      ['image/png', 'Screenshot 2026-05-14 at 18.32.07.png', 'photo.png'],
+      ['image/webp', 'PXL_20260514_183207123.webp', 'photo.webp'],
+    ] as const;
+    for (const [type, original, sent] of cases) {
+      const file = new File([new Uint8Array([1, 2, 3])], original, { type });
+      const uploaded = photoForm(file, null).get('photo') as File;
+      expect(uploaded.name).toBe(sent);
+      expect(uploaded.type).toBe(type);
+      expect(uploaded.size).toBe(3);
+    }
+    expect(uploadName('application/octet-stream')).toBe('photo');
   });
 
   it('sends no coordinates without a point', () => {
     const form = photoForm(photo, null);
     expect(form.has('lat')).toBe(false);
     expect(form.has('lon')).toBe(false);
+  });
+
+  it('asks for the explanation in the interface language (ru by default)', async () => {
+    expect(photoForm(photo, null).get('lang')).toBe('ru');
+    expect(photoForm(photo, null, 'kk').get('lang')).toBe('kk');
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => jsonResponse(200, ok));
+    await analyzePhoto({ apiUrl: 'http://api.test', photo, at: null, lang: 'kk', fetchImpl });
+    expect((fetchImpl.mock.calls[0]?.[1]?.body as FormData).get('lang')).toBe('kk');
+  });
+
+  it('maps 408 upload_timeout (slow network) to its own error, with a text in both languages', async () => {
+    expect(errorFromResponse(408, { detail: 'upload_timeout' })).toBe('upload_timeout');
+    const slow = await analyzePhoto({ apiUrl: 'http://api.test', photo, at: null, fetchImpl: async () => jsonResponse(408, { detail: 'upload_timeout' }) });
+    expect(slow).toEqual({ ok: false, error: 'upload_timeout', status: 408 });
+    expect(ru['photo.error.upload_timeout']).toBe('Медленная сеть — фото не успело загрузиться. Попробуйте ещё раз');
+    expect(kk['photo.error.upload_timeout']).toBeTruthy();
+  });
+
+  it('passes Retry-After of 429 busy on (the countdown of "Проверить")', async () => {
+    const busy = await analyzePhoto({
+      apiUrl: 'http://api.test',
+      photo,
+      at: null,
+      fetchImpl: async () => new Response(JSON.stringify({ detail: 'busy' }), { status: 429, headers: { 'Retry-After': '5' } }),
+    });
+    expect(busy).toEqual({ ok: false, error: 'busy', status: 429, retryAfterS: 5 });
   });
 
   it('maps 503 photo_ai_unavailable and 413', async () => {
@@ -296,5 +347,25 @@ describe('apply to the model', () => {
     const sim = { rain: 5, duration: 5, clog: {} };
     const points = photoFrame(dataset, sim, EDGE, 0.05, onEdge);
     expect(points.length).toBeGreaterThanOrEqual(edge.coords.length + 1);
+  });
+});
+
+describe('after apply', () => {
+  it('says what the current model run says, nothing before it is ready', () => {
+    expect(appliedKey(null)).toBe('photo.applied.base');
+    expect(appliedKey(0)).toBe('photo.applied.calm');
+    expect(appliedKey(2)).toBe('photo.applied');
+  });
+});
+
+describe('photo texts', () => {
+  it('every photo key has a Kazakh text', () => {
+    const missing = Object.keys(ru).filter((k) => k.startsWith('photo.') && !(k in kk));
+    expect(missing).toEqual([]);
+  });
+
+  it('the consent is about sending only; the privacy line is separate', () => {
+    expect(ru['photo.consent']).not.toMatch(/лица|номера/);
+    expect(ru['photo.privacy']).toBe('Не снимайте лица и номера машин');
   });
 });

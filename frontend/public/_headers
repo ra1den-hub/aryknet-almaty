@@ -1,10 +1,16 @@
 # Netlify headers; mirrors frontend/nginx.conf (keep the two in sync).
+# API host: none yet (backend hosting is not chosen), so connect-src has no API origin and a Netlify
+# build without VITE_API_URL goes straight to manual estimation. When the API gets a host:
+#   1) add its origin (https://api.example.com) to connect-src below,
+#   2) set VITE_API_URL to it in the Netlify build environment (Site settings > Environment variables),
+#   3) add the site origin to CORS_ORIGINS in backend/app/main.py (Miku).
+# camera=() stays: the photo check uses <input capture>, not getUserMedia. geolocation=(self): lat/lon of the photo.
 /*
   Content-Security-Policy: default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://tiles.openfreemap.org; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   X-Frame-Options: DENY
-  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Permissions-Policy: camera=(), microphone=(), geolocation=(self), payment=(), usb=()
   Cross-Origin-Opener-Policy: same-origin
   Cache-Control: no-cache
 

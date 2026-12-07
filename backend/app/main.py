@@ -5,6 +5,7 @@ Run: cd backend && uv run uvicorn app.main:app --port 8000
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -12,6 +13,7 @@ import os
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -37,19 +39,61 @@ from .schemas import (
     StageTwoStub,
 )
 
-# The site runs on the Vite dev server (5173); vite preview (4173) is used by the e2e tests.
-# Nothing else may call the API from a browser.
-CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:4173"]
+# The site runs on the Vite dev server (5173); vite preview (4173) is used by the e2e tests. A deployment sets
+# its own list in ARYKNET_CORS_ORIGINS; nothing else may call the API from a browser.
+DEFAULT_CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:4173"]
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(item: str) -> str:
+    """One origin exactly as a browser sends it: scheme://host[:port], lowercase, no default port."""
+    try:
+        parts = urlsplit(item)
+        port = parts.port
+    except ValueError:
+        raise ValueError(f"ARYKNET_CORS_ORIGINS: {item!r} is not an origin") from None
+    scheme = parts.scheme.lower()
+    if (scheme not in _DEFAULT_PORTS or not parts.hostname or parts.username is not None
+            or parts.password is not None or parts.path or parts.query or parts.fragment or "*" in item):
+        raise ValueError(f"ARYKNET_CORS_ORIGINS: {item!r} must look like https://host[:port] "
+                         "(no path, trailing slash or wildcard)")
+    host = parts.hostname.lower()
+    host = f"[{host}]" if ":" in host else host
+    return f"{scheme}://{host}" if port in (None, _DEFAULT_PORTS[scheme]) else f"{scheme}://{host}:{port}"
+
+
+def cors_origins(value: str | None) -> list[str]:
+    """ARYKNET_CORS_ORIGINS: comma-separated origins; unset/empty -> the local dev list (SEC-08).
+
+    Used both by the CORS middleware and by the Origin check of /analyze-photo. A malformed entry fails the
+    start rather than silently allowing or blocking the site.
+    """
+    if value is None or not value.strip():
+        return list(DEFAULT_CORS_ORIGINS)
+    origins: list[str] = []
+    for item in value.split(","):
+        if item.strip() and (origin := _origin(item.strip())) not in origins:
+            origins.append(origin)
+    if not origins:
+        raise ValueError(f"ARYKNET_CORS_ORIGINS has no origins: {value!r}")
+    return origins
+
+
+CORS_ORIGINS = cors_origins(os.environ.get("ARYKNET_CORS_ORIGINS"))
 MAX_BODY_BYTES = 64 * 1024
 PHOTO_PATH = "/analyze-photo"
 # The photo itself may be MAX_PHOTO_BYTES (8 MiB); the rest is room for the multipart envelope and fields.
 PHOTO_MAX_BODY_BYTES = MAX_PHOTO_BYTES + 64 * 1024
 PHOTO_TOO_LARGE = "photo_too_large"
+# The whole multipart body must arrive within this many seconds (SEC-02: a slow client would otherwise hold
+# an upload slot and its buffer indefinitely). 8 MiB in 20 s needs ~3.4 Mbit/s; the frontend sends <= 8 MiB.
+UPLOAD_TIMEOUT_S = 20.0
 PHOTO_FIELDS = {
     "photo": FieldSpec(MAX_PHOTO_BYTES, is_file=True),
     "lat": FieldSpec(32),
     "lon": FieldSpec(32),
     "consent": FieldSpec(16),
+    "lang": FieldSpec(32),
 }
 # A 422 echoes at most this much of the request back (SEC-02: no reflection of large inputs).
 MAX_ERRORS = 10
@@ -279,11 +323,15 @@ def simulate(body: SimulateRequest):
 
 # ------------------------------------------------------------------ POST /analyze-photo (stage 2)
 
-photo_limiter = PhotoLimiter()  # reads ARYKNET_PHOTO_DAILY_LIMIT at import: a bad value fails the start
+# Reads ARYKNET_PHOTO_DAILY_LIMIT and ARYKNET_PHOTO_DAILY_PER_IP at import: a bad value fails the start.
+photo_limiter = PhotoLimiter()
 
 
 def get_photo_analyzer() -> photo_ai.PhotoAnalyzer | None:
-    """Claude analyzer, or None without ANTHROPIC_API_KEY. Tests override this dependency with a mock."""
+    """Claude analyzer, or None without a key (ANTHROPIC_API_KEY, else ARYKNET_ANTHROPIC_API_KEY).
+
+    Tests override this dependency with a mock.
+    """
     return photo_ai.default_analyzer()
 
 
@@ -312,19 +360,21 @@ def _parse_coord(raw: bytes, name: str, low: float, high: float) -> float | JSON
     response_model=PhotoAnalysisResponse,
     responses={
         403: {"description": "Origin header present but not allowed (CSRF guard)"},
+        408: {"description": "upload_timeout: the body did not arrive within 20 s"},
         413: {"description": "photo over 8 MiB: {\"detail\": \"photo_too_large\"}"},
         415: {"description": "not a JPEG/PNG/WebP image: {\"detail\": \"unsupported_image\"}"},
         422: {"description": "no consent, bad coordinates, missing photo or malformed form"},
-        429: {"description": "rate_limited | busy | daily_limit_reached, with Retry-After"},
+        429: {"description": "rate_limited | busy (uploads or analyses) | daily_limit_reached, with Retry-After"},
         502: {"description": "photo_ai_upstream_error | photo_ai_refused | photo_ai_bad_output"},
-        503: {"description": "photo_ai_unavailable: ANTHROPIC_API_KEY is not set"},
+        503: {"description": "photo_ai_unavailable: neither ANTHROPIC_API_KEY nor ARYKNET_ANTHROPIC_API_KEY is set"},
     },
 )
 async def analyze_photo(
     request: Request,
     analyzer: photo_ai.PhotoAnalyzer | None = Depends(get_photo_analyzer),
 ):
-    """multipart/form-data: photo (JPEG/PNG/WebP, <= 8 MiB), lat and lon (optional), consent="true".
+    """multipart/form-data: photo (JPEG/PNG/WebP, <= 8 MiB), lat and lon (optional), consent="true",
+    lang ("ru" | "kk", optional, default "ru": the language of `explanation`).
 
     The photo stays in memory: it is never written to disk or logged. Claude sees only a re-encoded JPEG
     without EXIF, at most 1568 px on the long side. The verdict is computed by the server.
@@ -340,13 +390,20 @@ async def analyze_photo(
     if wait:
         return _detail(429, "rate_limited", wait)
 
+    if not photo_limiter.enter_upload():
+        return _detail(429, "busy", 5)
     try:
-        form = await read_form(request.stream(), request.headers.get("content-type"), PHOTO_FIELDS,
-                               PHOTO_MAX_BODY_BYTES)
+        async with asyncio.timeout(UPLOAD_TIMEOUT_S):
+            form = await read_form(request.stream(), request.headers.get("content-type"), PHOTO_FIELDS,
+                                   PHOTO_MAX_BODY_BYTES)
+    except TimeoutError:
+        return _detail(408, "upload_timeout")
     except FormTooLarge:
         return _detail(413, PHOTO_TOO_LARGE)
     except FormError as exc:
         return _validation_error(["body"], str(exc), None)
+    finally:
+        photo_limiter.leave_upload()
 
     consent = form.get("consent")
     if consent is None or bytes(consent.data) != b"true":
@@ -369,6 +426,13 @@ async def analyze_photo(
         if isinstance(lon, JSONResponse):
             return lon
         coords = (lat, lon)
+    lang_part = form.get("lang")
+    lang: photo_ai.Lang = photo_ai.DEFAULT_LANG
+    if lang_part is not None:
+        value = bytes(lang_part.data).decode("utf-8", "replace")
+        if value not in photo_ai.LANGS:
+            return _validation_error(["body", "lang"], 'lang must be "ru" or "kk"', _clip_echo(bytes(lang_part.data)))
+        lang = value  # type: ignore[assignment]  # narrowed by the check above
 
     if not photo_limiter.enter():
         return _detail(429, "busy", 5)
@@ -381,10 +445,10 @@ async def analyze_photo(
             return _detail(415, "unsupported_image")
         finally:
             del raw
-        if not photo_limiter.take_daily():
+        if not photo_limiter.take_daily(ip):
             return _detail(429, "daily_limit_reached", photo_limiter.seconds_to_utc_midnight())
         try:
-            ai = await analyzer.analyze(sanitized.jpeg)
+            ai = await analyzer.analyze(sanitized.jpeg, lang)
         except photo_ai.PhotoAIError as exc:
             return _detail(502, exc.code)
     finally:
@@ -398,5 +462,6 @@ async def analyze_photo(
 @app.post("/chat", status_code=501, response_model=StageTwoStub)
 def chat() -> JSONResponse:
     # TODO stage 2: Claude API with tool use (set_clog, run_simulation, get_flood_zones) executed by
-    # graph_engine. The key comes only from the ANTHROPIC_API_KEY environment variable, never from code.
+    # graph_engine. The key comes only from the environment via photo_ai.api_key() (ANTHROPIC_API_KEY, else
+    # ARYKNET_ANTHROPIC_API_KEY), never from code.
     return JSONResponse(status_code=501, content={"detail": "TODO этап 2: Claude tool use", "stage": 2})

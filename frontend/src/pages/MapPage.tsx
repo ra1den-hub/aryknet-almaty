@@ -14,7 +14,7 @@ import { fmtNum } from '../lib/format';
 import { navigate, useLocation } from '../lib/router';
 import type { MapHandle, PhotoPin } from '../map/MapView';
 import { initialSimState, normalizeDuration, normalizeRain, simReducer, toSimInput, type SimState } from '../state/simState';
-import { clogStory, storyPoints } from '../state/clogStory';
+import { allStoryPoints, clogStory } from '../state/clogStory';
 import { useJuryScenario } from '../state/useJuryScenario';
 import { AreaSwitcher, areaTitle, requestFocusAfterSwitch } from '../components/AreaSwitcher';
 import { BottomSheet, snapHeight, type SheetSnap } from '../components/BottomSheet';
@@ -435,17 +435,36 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
       dispatch({ type: 'setClog', edgeId, value: k });
       dispatch({ type: 'select', selection: null });
       setHighlight(null);
-      if (mobile) {
+      // phones and tablets: the panel covers too much of the map — it folds away (top bar brings it back)
+      const fold = mobile || tablet;
+      if (fold) {
         setPhotoHidden(true);
         setSnap('peek');
         toast(t('photo.applied.toast', { pct: fmtNum(k * 100), street: arykStreet(graph, edgeId, lang) }));
       }
       // the "clog → zone" frame of the scenario chips (clogStory), plus the photo point
       const points = photoFrame(dataset, simRef.current, edgeId, k, at);
-      mapRef.current?.fitPoints(points, mobile ? { padding: homePadding } : {});
+      mapRef.current?.fitPoints(points, fold ? { padding: homePadding } : {});
     },
-    [mobile, toast, t, graph, lang, dataset, homePadding],
+    [mobile, tablet, toast, t, graph, lang, dataset, homePadding],
   );
+
+  /** A photo outside the pilot area: fold the panel away and look at its point (the point stays). */
+  const showPhotoOnMap = useCallback(() => {
+    setPhotoHidden(true);
+    setSnap('peek');
+    if (photoPoint) mapRef.current?.flyTo(photoPoint, { zoom: PHOTO_CITY_ZOOM });
+  }, [photoPoint]);
+
+  // Toasts sit where captions do: above the folded sheet on phones, above the legend and the chat FAB
+  // elsewhere. They live outside the page, so the offset is put on the root.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--toasts-bottom', `${captionBottom}px`);
+    return () => {
+      root.style.removeProperty('--toasts-bottom');
+    };
+  }, [captionBottom]);
 
   const undoPhotoClog = useCallback((edgeId: string) => dispatch({ type: 'resetClog', edgeId }), []);
 
@@ -600,9 +619,9 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
       hasClogs={Object.values(sim.clog).some((k) => k > 0)}
       onApply={(scenario) => {
         dispatch({ type: 'applyScenario', scenario });
-        // Frame the whole story: the clog, the surface path and the zone it floods.
+        // Frame the whole story: the clogs, the surface path and the zones they flood.
         const story = clogStory(dataset, scenario);
-        if (story) mapRef.current?.fitPoints(storyPoints(story));
+        if (story) mapRef.current?.fitPoints(allStoryPoints(story));
       }}
       onReset={() => dispatch({ type: 'resetAllClogs' })}
       disabled={locked}
@@ -700,6 +719,8 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
           onApplyElsewhere={applyPhotoElsewhere}
           areaTitle={titleOf}
           onUndo={undoPhotoClog}
+          onShowOnMap={showPhotoOnMap}
+          floodZones={pending ? null : result.zones.length}
           onClose={closePhoto}
         />
       </Suspense>

@@ -130,6 +130,11 @@
       transform var(--t-fast),
       box-shadow var(--t-fast);
   }
+  /* a long label wraps; the icon keeps its size */
+  .btn > svg,
+  .btn-ghost > svg {
+    flex: none;
+  }
   .btn:disabled {
     opacity: 0.45;
     cursor: not-allowed;
@@ -1142,7 +1147,8 @@
   .toasts {
     position: fixed;
     inset-inline: 0;
-    inset-block-end: var(--s-6);
+    /* above the bottom actions (sheet, legend, chat FAB); --toasts-bottom is put on the root by the map page */
+    inset-block-end: var(--toasts-bottom, var(--s-6));
     z-index: var(--z-toast);
     display: flex;
     flex-direction: column;
@@ -1582,9 +1588,11 @@
     overflow-wrap: anywhere;
   }
 
-  /* mobile (DESIGN.md §3.4) */
+  /* mobile (DESIGN.md §3.4): a lower top bar; everything under it reads --topbar-h */
+  .map-page.is-mobile {
+    --topbar-h: 52px;
+  }
   .map-page.is-mobile .topbar {
-    block-size: 52px;
     padding-inline: var(--s-2);
     gap: var(--s-2);
   }
@@ -1852,7 +1860,7 @@
     inset-inline-end: calc(var(--card-w) + 2 * var(--s-3));
   }
   .is-mobile .map-controls {
-    inset-block: calc(52px + var(--s-3)) auto;
+    inset-block: calc(var(--topbar-h) + var(--s-3)) auto;
   }
   /* HTML markers */
   .map-marker button {
@@ -2072,7 +2080,15 @@
 }
 .map-root .maplibregl-ctrl-bottom-right {
   inset-block-end: 200px;
-  inset-inline-end: 2px;
+  /* the same right edge as the zoom buttons (.map-controls) */
+  inset-inline-end: var(--s-3);
+}
+.map-root .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+  margin-inline-end: 0;
+}
+/* the photo pin stays above the clog, zone and recommendation markers */
+.map-root .maplibregl-marker.map-marker-host--top {
+  z-index: 1;
 }
 .is-mobile .map-root .maplibregl-ctrl-bottom-right {
   inset-block-end: 140px;
@@ -2087,19 +2103,62 @@
   color: var(--text-3);
   font: var(--fw-medium) var(--fs-micro) / 1.3 var(--font);
 }
+/*
+ * Attribution (OSM licence, must stay reachable): always the compact control. Folded, it is the
+ * (i) button; unfolded, a small wrapped block that grows up and to the left — never one long faint
+ * line under the panels. Colours are opaque tokens (text-2 on bg-1 ≈ 8:1).
+ */
 .map-root .maplibregl-ctrl-attrib {
-  background: rgb(6 16 31 / 0.8);
-  color: var(--text-3);
-  font-size: var(--fs-micro);
+  --attrib-button: 24px;
+  /* phones: leave the left half of the screen (legend button) free */
+  --attrib-max-w: min(300px, 60vw);
+  background: var(--bg-1);
+  color: var(--text-2);
+  font: var(--fw-medium) var(--fs-micro) / 1.4 var(--font);
+}
+.map-root .maplibregl-ctrl-attrib.maplibregl-compact {
+  box-sizing: border-box;
+  /* the (i) button on the axis of the 44 px zoom buttons above */
+  margin-inline-end: calc((var(--h-touch) - var(--attrib-button)) / 2);
+  min-block-size: var(--attrib-button);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--bg-1);
+  color: var(--text-2);
+}
+.map-root .maplibregl-ctrl-attrib.maplibregl-compact-show {
+  max-inline-size: var(--attrib-max-w);
+  padding-block: var(--s-1);
+  padding-inline: var(--s-2) calc(var(--attrib-button) + var(--s-1));
+}
+.map-root .maplibregl-ctrl-attrib-inner {
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 .map-root .maplibregl-ctrl-attrib a {
-  color: var(--text-2);
+  color: var(--text-1);
+  text-decoration: underline;
+  text-decoration-color: var(--line-control);
+  text-underline-offset: 2px;
+}
+.map-root .maplibregl-ctrl-attrib a:hover {
+  text-decoration-color: currentColor;
 }
 .map-root .maplibregl-ctrl-attrib-button {
   filter: invert(0.85);
 }
-.map-root .maplibregl-ctrl-attrib.maplibregl-compact {
-  background: var(--bg-1);
+/* the filter would invert the focus ring too: draw it on the control instead */
+.map-root .maplibregl-ctrl-attrib-button:focus {
+  box-shadow: none;
+}
+.map-root .maplibregl-ctrl-attrib:has(.maplibregl-ctrl-attrib-button:focus-visible) {
+  box-shadow: var(--ring);
+}
+/* 44 px touch target around the 24 px (i) button */
+.map-root .maplibregl-ctrl-attrib-button::before {
+  content: '';
+  position: absolute;
+  inset: calc((var(--attrib-button) - var(--h-touch)) / 2);
 }
 
 

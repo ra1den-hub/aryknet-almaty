@@ -3,7 +3,9 @@
  * it runs on "Проверить" and nowhere else (no health probe, no prefetch).
  */
 import type { LonLat } from '../engine/types';
+import type { Lang } from '../i18n/i18n';
 import { parseAnalysis, type PhotoAnalysis } from './contract';
+import { uploadName } from './file';
 
 const DEV_API_URL = 'http://localhost:8000';
 /** The AI usually answers within ~15 s; past this the request is given up. */
@@ -36,6 +38,7 @@ export type PhotoErrorKind =
   | 'unavailable'
   | 'offline'
   | 'timeout'
+  | 'upload_timeout'
   | 'bad_response'
   | 'server';
 
@@ -74,6 +77,9 @@ export function errorFromResponse(status: number, body: unknown): PhotoErrorKind
   switch (status) {
     case 403:
       return detail === 'origin_not_allowed' ? 'origin' : 'server';
+    case 408:
+      // the backend gave up waiting for the upload body (slow network), `upload_timeout`
+      return 'upload_timeout';
     case 413:
       return 'too_large';
     case 415:
@@ -112,23 +118,30 @@ export interface AnalyzeRequest {
   photo: Blob;
   /** The point the user chose (map or geolocation); never taken from EXIF. */
   at: LonLat | null;
+  /** Interface language: the AI writes its explanation in it (the backend's default is ru). */
+  lang?: Lang;
   signal?: AbortSignal;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
 }
 
-export function photoForm(photo: Blob, at: LonLat | null): FormData {
+/** 5 decimals ≈ 1 m: enough to attach a point to an aryk within 40 m, no finer (data minimisation). */
+export const COORD_SEND_DIGITS = 5;
+
+export function photoForm(photo: Blob, at: LonLat | null, lang: Lang = 'ru'): FormData {
   const form = new FormData();
-  form.append('photo', photo);
+  // never the user's file name (it often holds the shot's date and time)
+  form.append('photo', photo, uploadName(photo.type));
   if (at) {
-    form.append('lat', at[1].toFixed(6));
-    form.append('lon', at[0].toFixed(6));
+    form.append('lat', at[1].toFixed(COORD_SEND_DIGITS));
+    form.append('lon', at[0].toFixed(COORD_SEND_DIGITS));
   }
+  form.append('lang', lang);
   form.append('consent', 'true');
   return form;
 }
 
-export async function analyzePhoto({ apiUrl, photo, at, signal, timeoutMs = ANALYZE_TIMEOUT_MS, fetchImpl = fetch }: AnalyzeRequest): Promise<AnalyzeOutcome> {
+export async function analyzePhoto({ apiUrl, photo, at, lang = 'ru', signal, timeoutMs = ANALYZE_TIMEOUT_MS, fetchImpl = fetch }: AnalyzeRequest): Promise<AnalyzeOutcome> {
   if (signal?.aborted) return { ok: false, error: 'aborted' };
   const controller = new AbortController();
   let timedOut = false;
@@ -141,7 +154,7 @@ export async function analyzePhoto({ apiUrl, photo, at, signal, timeoutMs = ANAL
   try {
     const response = await fetchImpl(`${apiUrl}/analyze-photo`, {
       method: 'POST',
-      body: photoForm(photo, at),
+      body: photoForm(photo, at, lang),
       signal: controller.signal,
       credentials: 'omit',
       mode: 'cors',

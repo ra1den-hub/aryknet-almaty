@@ -26,6 +26,7 @@ import { isPlainClick } from '../lib/router';
 import type { Selection } from '../state/simState';
 import { isBasemapError, watchBasemap, type BasemapState } from './basemap';
 import { BASEMAP_ENABLED } from './cityBasemap';
+import { localAttribution } from './attribution';
 import { HtmlMarker } from './HtmlMarker';
 import { readMapTokens } from './mapTokens';
 import { ParticleOverlay } from './particles';
@@ -171,11 +172,6 @@ export interface PhotoPin {
   caption: string | null;
 }
 
-/** OSM (+ elevation source) attribution from the graph's meta; the optional raster brings its own. */
-function dataAttribution(graph: Dataset['graph']): string {
-  const fromMeta = graph.meta.attribution;
-  return typeof fromMeta === 'string' && fromMeta.trim() ? fromMeta : '© OpenStreetMap contributors';
-}
 
 /** Widest side of a bbox, m: a local map of a big area must be allowed to show all of it. */
 function bboxSpanM([w, s, e, n]: Dataset['bbox']): number {
@@ -280,7 +276,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
       maxBounds: growBBox(bbox, BASEMAP_ENABLED ? CITY_MARGIN_M : localMargin) as LngLatBoundsLike,
       dragRotate: false,
       pitchWithRotate: false,
-      attributionControl: { compact: true, customAttribution: dataAttribution(graph) },
+      attributionControl: { compact: true, customAttribution: localAttribution(graph.meta.attribution) },
       keyboard: true,
     });
     instance.touchZoomRotate.disableRotation();
@@ -428,14 +424,35 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     toggle?.setAttribute('title', t('map.attribution.toggle'));
   }, [map, t]);
 
-  // Fold or unfold the attribution the way MapLibre itself does (it folds after the first drag);
-  // folded, the licence stays one tap away behind the (i) button.
+  // The attribution starts unfolded where there is room and folds the way MapLibre itself does
+  // (after the first drag). Once the user has dragged the map or used the (i) button, it is
+  // never unfolded again on its own. Where there is no room it is folded; the licence stays one
+  // tap away behind the (i) button.
+  const attribTouched = useRef(false);
+  useEffect(() => {
+    if (!map) return undefined;
+    const button = map.getContainer().querySelector('.maplibregl-ctrl-attrib-button');
+    const touch = () => {
+      attribTouched.current = true;
+    };
+    button?.addEventListener('click', touch);
+    map.once('drag', touch);
+    return () => {
+      button?.removeEventListener('click', touch);
+      map.off('drag', touch);
+    };
+  }, [map]);
   useEffect(() => {
     if (!map) return;
     const attrib = map.getContainer().querySelector<HTMLDetailsElement>('details.maplibregl-ctrl-attrib');
     if (!attrib) return;
-    attrib.open = !compactAttribution;
-    attrib.classList.toggle('maplibregl-compact-show', !compactAttribution);
+    if (compactAttribution) {
+      attrib.open = false;
+      attrib.classList.remove('maplibregl-compact-show');
+    } else if (!attribTouched.current) {
+      attrib.open = true;
+      attrib.classList.add('maplibregl-compact-show');
+    }
   }, [map, compactAttribution]);
 
   // --- reduced motion: particles vs chevrons ---------------------------------
@@ -786,7 +803,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
             );
           })}
           {photoPin && (
-            <HtmlMarker key={`photo-${photoPin.kind}`} map={map} lngLat={photoPin.at} anchor="bottom">
+            <HtmlMarker key={`photo-${photoPin.kind}`} map={map} lngLat={photoPin.at} anchor="bottom" hostClassName="map-marker-host--top">
               <div className={`marker-photo is-${photoPin.kind}`} role="img" aria-label={photoPin.caption ? `${t('photo.marker')}. ${photoPin.caption}` : t('photo.marker')} data-testid="photo-marker" data-kind={photoPin.kind}>
                 <span className="marker-photo__pin" aria-hidden="true">
                   <Camera size={16} strokeWidth={2} />

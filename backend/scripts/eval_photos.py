@@ -10,7 +10,8 @@ compared with the human labels:
   "culvert clearly narrowed" flag, so where culvert_inlet decides between `repair` and `clean`/`ok`,
   both verdicts count as a match (the report marks those photos).
 
-Run (one Claude request per photo, 9 today; needs ANTHROPIC_API_KEY in the environment):
+Run (one Claude request per photo, 9 today; needs ANTHROPIC_API_KEY, or ARYKNET_ANTHROPIC_API_KEY where the
+first name is stripped, in the environment):
     cd backend && uv run python scripts/eval_photos.py [--effort low|medium|high] [--out ../docs/photo_eval.md]
 Without a key it prints how to run it and exits with code 0, writing nothing.
 """
@@ -174,8 +175,10 @@ def main(argv: list[str] | None = None) -> int:
     analyzer = photo_ai.default_analyzer(args.effort)
     if analyzer is None:
         count = len(json.loads((PHOTOS_DIR / "photos.json").read_text(encoding="utf-8"))["photos"])
-        print("ANTHROPIC_API_KEY не задан: живой прогон пропущен, отчёт не записан.\n"
-              "Чтобы оценить анализ фото: export ANTHROPIC_API_KEY=... (ключ только в окружении), затем\n"
+        print("Ключ Claude не задан (ANTHROPIC_API_KEY или ARYKNET_ANTHROPIC_API_KEY): живой прогон пропущен,\n"
+              "отчёт не записан.\n"
+              "Чтобы оценить анализ фото: export ANTHROPIC_API_KEY=... (или ARYKNET_ANTHROPIC_API_KEY=..., если\n"
+              "среда вырезает первое имя; ключ только в окружении), затем\n"
               "  cd backend && uv run python scripts/eval_photos.py\n"
               f"Будет {count} запросов к {photo_ai.MODEL}; результат — docs/photo_eval.md.")
         return 0
