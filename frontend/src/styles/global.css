@@ -1183,6 +1183,10 @@
     flex: 1;
     padding-block: 8px;
   }
+  .toast__action {
+    flex: none;
+    align-self: center;
+  }
 
   .caption {
     display: flex;

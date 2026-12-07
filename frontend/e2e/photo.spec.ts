@@ -286,6 +286,24 @@ test.describe('no server (build without VITE_API_URL, like the static Netlify si
       await expect(page.getByTestId('clog-marker')).toHaveCount(1);
     });
 
+    // QA (Emilia): after "Применить" the panel folds away with its "undo"; the toast carries it instead.
+    test('after "Применить" the toast offers to undo, and undo removes the clog', async ({ page }) => {
+      await openMap(page);
+      await page.getByTestId('photo-open').click();
+      await page.getByTestId('photo-file').setInputFiles(PHOTO);
+      await geolocate(page);
+      await page.getByTestId('photo-manual-90').click();
+      await page.getByTestId('photo-apply').click();
+      await expect(page.getByTestId('photo-panel')).toBeHidden();
+      await expect(page.getByTestId('clog-marker')).toHaveCount(1);
+      const undo = page.getByTestId('toast-action');
+      await expect(undo).toHaveText('Убрать засор');
+      expect((await undo.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await undo.click();
+      await expect(page.getByTestId('clog-marker')).toHaveCount(0);
+      await expect(page.getByTestId('toast')).toHaveCount(0);
+    });
+
     // BUG-03 (36 px primary action on touch), fixed by Rin: kept as a regression test.
     test('"Применить" is a 44 px touch target', async ({ page }) => {
       await openMap(page);

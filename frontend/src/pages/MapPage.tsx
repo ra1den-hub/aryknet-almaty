@@ -209,6 +209,8 @@ type MobileTab = 'rain' | 'totals' | 'advice' | 'segment';
 const PANEL = { desktop: 380, tablet: 320 } as const;
 const CARD = { desktop: 340, tablet: 300 } as const;
 const GAP = 12;
+/** Phone legend button (btn-sm, 44 px touch height on phones) and its gap above the sheet. */
+const LEGEND_BUTTON_ROOM = 44 + GAP;
 const TOPBAR_OFFSET = 68;
 /** The caption clears the chat FAB (48 px + gaps) on the right. */
 const CAPTION_BOTTOM_MIN = 84;
@@ -345,18 +347,19 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
   /** The right column holds the segment card or the photo panel (same width). */
   const rightOpen = !mobile && (cardOpen || photoVisible);
   const viewportH = typeof window === 'undefined' ? 800 : window.innerHeight;
-  /** Start frame: panels and the (collapsed or open) legend, no card, no caption. */
+  /** Start frame: panels and the (collapsed or open) legend, no card, no caption. On phones the legend button
+   *  floats above the sheet: LEGEND_BUTTON_ROOM keeps markers and their labels from hiding under it (QA). */
   const homePadding = useMemo<PaddingOptions>(() => {
     // a dense area's zones stand on its north edge: their circles and chips must clear the top bar
     const chipRoom = traits.dense ? ZONE_MARKER_ROOM : 0;
-    if (mobile) return { top: 64 + chipRoom, left: GAP, right: GAP, bottom: snapHeight('peek', viewportH) + GAP };
+    if (mobile) return { top: 64 + chipRoom, left: GAP, right: GAP, bottom: snapHeight('peek', viewportH) + GAP + LEGEND_BUTTON_ROOM };
     const panel = tablet ? PANEL.tablet : PANEL.desktop;
     // The floating legend sits over the map's bottom edge: keep the network above it.
     const bottom = legendHeight > 0 ? legendHeight + 2 * GAP : GAP;
     return { top: TOPBAR_OFFSET + chipRoom, bottom, left: panel + 2 * GAP, right: GAP };
   }, [mobile, tablet, legendHeight, viewportH, traits.dense]);
   const padding = useMemo<PaddingOptions>(() => {
-    if (mobile) return { ...homePadding, bottom: snapHeight(snap === 'full' ? 'half' : snap, viewportH) + GAP };
+    if (mobile) return { ...homePadding, bottom: snapHeight(snap === 'full' ? 'half' : snap, viewportH) + GAP + LEGEND_BUTTON_ROOM };
     const card = tablet ? CARD.tablet : CARD.desktop;
     return { ...homePadding, right: rightOpen ? card + 2 * GAP : GAP };
   }, [mobile, tablet, rightOpen, snap, viewportH, homePadding]);
@@ -430,6 +433,8 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
 
   const onPhotoPin = useCallback((pin: PhotoPinState) => setPhotoPinState(pin), []);
 
+  const undoPhotoClog = useCallback((edgeId: string) => dispatch({ type: 'resetClog', edgeId }), []);
+
   const applyPhotoClog = useCallback(
     (edgeId: string, k: number, at: LonLat) => {
       dispatch({ type: 'setClog', edgeId, value: k });
@@ -440,13 +445,17 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
       if (fold) {
         setPhotoHidden(true);
         setSnap('peek');
-        toast(t('photo.applied.toast', { pct: fmtNum(k * 100), street: arykStreet(graph, edgeId, lang) }));
+        // the panel with its "undo" is gone: the toast carries it (QA: undo was out of reach on phones)
+        toast(t('photo.applied.toast', { pct: fmtNum(k * 100), street: arykStreet(graph, edgeId, lang) }), 'info', {
+          label: t('photo.undo'),
+          onClick: () => undoPhotoClog(edgeId),
+        });
       }
       // the "clog → zone" frame of the scenario chips (clogStory), plus the photo point
       const points = photoFrame(dataset, simRef.current, edgeId, k, at);
       mapRef.current?.fitPoints(points, fold ? { padding: homePadding } : {});
     },
-    [mobile, tablet, toast, t, graph, lang, dataset, homePadding],
+    [mobile, tablet, toast, t, graph, lang, dataset, homePadding, undoPhotoClog],
   );
 
   /** A photo outside the pilot area: fold the panel away and look at its point (the point stays). */
@@ -466,8 +475,6 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
     };
   }, [captionBottom]);
 
-  const undoPhotoClog = useCallback((edgeId: string) => dispatch({ type: 'resetClog', edgeId }), []);
-
   const applyPhotoElsewhere = useCallback(
     (area: string, edgeId: string | null, k: number, at: LonLat) => onOpenArea(area, { area, edgeId, k, at }),
     [onOpenArea],
@@ -486,10 +493,13 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
       return;
     }
     dispatch({ type: 'setClog', edgeId, value: handoff.k });
-    toast(t('photo.applied.toast', { pct: fmtNum(handoff.k * 100), street: arykStreet(graph, edgeId, lang) }));
+    toast(t('photo.applied.toast', { pct: fmtNum(handoff.k * 100), street: arykStreet(graph, edgeId, lang) }), 'info', {
+      label: t('photo.undo'),
+      onClick: () => undoPhotoClog(edgeId),
+    });
     const points = photoFrame(dataset, { ...simRef.current, clog: {} }, edgeId, handoff.k, handoff.at);
     mapRef.current?.fitPoints(points, mobile ? { padding: homePadding } : {});
-  }, [handoff, onHandoffDone, graph, toast, t, lang, dataset, mobile, homePadding]);
+  }, [handoff, onHandoffDone, graph, toast, t, lang, dataset, mobile, homePadding, undoPhotoClog]);
 
   // a photo outside this area: show it on the city map
   useEffect(() => {
