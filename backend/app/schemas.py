@@ -33,7 +33,8 @@ class SimulateRequest(BaseModel):
     rain_mm_h: Rain = Field(description="Rain intensity, mm/h, 0..200")
     duration_min: Duration = Field(description="Rain duration, minutes, 1..1440")
     clog: dict[EdgeId, Clog] = Field(default_factory=dict, description="edge_id -> k_clog 0..1, overrides the graph")
-    area: AreaId | None = Field(default=None, description="built area id (GET /health `areas`); default: the default area")
+    area: AreaId | None = Field(default=None,
+                                description="built area id (GET /health `areas`); default: the default area")
 
 
 class EdgeResult(BaseModel):

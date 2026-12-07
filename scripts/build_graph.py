@@ -526,8 +526,8 @@ class Builder:
 
     def make_polygon_frame(self) -> None:
         self.load_boundary()
-        self.north_keys = sorted({name_key(n) for n in [self.area["north_street"], *self.area.get("north_street_aliases", [])]}
-                                 & set(self.street_ways))
+        names = [self.area["north_street"], *self.area.get("north_street_aliases", [])]
+        self.north_keys = sorted({name_key(n) for n in names} & set(self.street_ways))
         if not self.north_keys:
             raise SystemExit(f"north street '{self.area['north_street']}' not found in OSM data")
         self.frame = list(self.ring)
@@ -784,7 +784,8 @@ class Builder:
         log(f"rivers: {len(self.rivers)} river nodes ({bridge_no} new bridge nodes) on "
             f"{sorted({n for n, _ in rivers})}")
         # Reassign ids by (lat, lon) as in make_nodes, then re-key the segments.
-        ordered = sorted(self.nodes.values(), key=lambda c: (self.proj.lonlat(c.x, c.y)[1], self.proj.lonlat(c.x, c.y)[0]))
+        ordered = sorted(self.nodes.values(),
+                         key=lambda c: (self.proj.lonlat(c.x, c.y)[1], self.proj.lonlat(c.x, c.y)[0]))
         width = max(3, len(str(len(ordered))))
         remap = {c.id: f"n{k + 1:0{width}d}" for k, c in enumerate(ordered)}
         for c in ordered:
@@ -1619,8 +1620,8 @@ def self_check(graph: dict[str, Any]) -> dict[str, Any]:
         "catchment_sum_m2": round(sum(n["catchment_m2"] for n in nodes.values()), 1),
         "area_m2": graph["meta"]["area_m2"],
         "elevation_source": graph["meta"]["elevation_source"],
-        "outlets_by_kind": {k: sum(1 for n in nodes.values() if n["is_outlet"]
-                                   and n.get("outlet_kind", "boundary") == k) for k in ("boundary", "river", "collector")},
+        "outlets_by_kind": {k: sum(1 for n in nodes.values() if n["is_outlet"] and n.get("outlet_kind", "boundary") == k)
+                            for k in ("boundary", "river", "collector")},
         "aryks_osm_share": round(sum(1 for a in aryks if a["source"] == "osm") / max(len(aryks), 1), 4),
     }
 
@@ -1634,7 +1635,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--params", type=Path, default=DATA / "model_params.json", help="model parameters (calibration runs)")
     ap.add_argument("--streets-out", type=Path, default=None, help="default data/areas/<area>/streets.geojson")
     ap.add_argument("--buildings-out", type=Path, default=None, help="default data/areas/<area>/buildings.geojson")
-    ap.add_argument("--boundary-out", type=Path, default=None, help="district only; default data/areas/<area>/boundary.geojson")
+    ap.add_argument("--boundary-out", type=Path, default=None,
+                    help="district only; default data/areas/<area>/boundary.geojson")
     args = ap.parse_args(argv)
 
     params = json.loads(args.params.read_text(encoding="utf-8"))
