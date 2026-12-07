@@ -7,6 +7,25 @@ export function parseNum(text: string): number {
   return Number(m[0]);
 }
 
+/** The only external host the site may talk to (OpenFreeMap vector tiles). Anything else is a bug. */
+export const ALLOWED_EXTERNAL_HOSTS = ['tiles.openfreemap.org'] as const;
+
+export const isAllowedExternal = (url: string): boolean => {
+  try {
+    return (ALLOWED_EXTERNAL_HOSTS as readonly string[]).includes(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+};
+
+export type Basemap = 'local' | 'pending' | 'online';
+
+/** Waits until the basemap has decided (online tiles drawn, or fallback to the local style) and returns the state. */
+export async function settledBasemap(page: Page): Promise<Exclude<Basemap, 'pending'>> {
+  await expect(page.locator('[data-testid=map]:not([data-basemap=pending])')).toBeAttached({ timeout: 15_000 });
+  return (await page.getByTestId('map').getAttribute('data-basemap')) as 'local' | 'online';
+}
+
 export interface ConsoleWatch {
   errors: string[];
 }
@@ -15,7 +34,11 @@ export interface ConsoleWatch {
 export function watchConsole(page: Page): ConsoleWatch {
   const errors: string[] = [];
   page.on('console', (m) => {
-    if (m.type() === 'error') errors.push(`console.error: ${m.text()}`);
+    // Chrome logs every failed subresource itself ("Failed to load resource: net::ERR_..."); for the allowed tile host
+    // that is expected (offline / blocked), for any other URL it stays an error.
+    const loc = m.location().url;
+    const allowedNoise = /^Failed to load resource/.test(m.text()) && !!loc && isAllowedExternal(loc);
+    if (m.type() === 'error' && !allowedNoise) errors.push(`console.error: ${m.text()}`);
     if (m.type() === 'warning' && !/GL Driver Message|GPU stall/.test(m.text())) errors.push(`console.warning: ${m.text()}`);
   });
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));

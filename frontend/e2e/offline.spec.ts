@@ -1,8 +1,11 @@
-/** Demo without internet: every non-local request is aborted; the site must not notice. */
+/**
+ * Demo without internet: every non-local request is aborted; the site must not notice.
+ * Runs on the default build (OpenFreeMap on): the only external host it may try is tiles.openfreemap.org.
+ */
 import { expect, test } from '@playwright/test';
-import { openMap, settledTotals, watchConsole } from './helpers';
+import { isAllowedExternal, openMap, settledBasemap, settledTotals, watchConsole } from './helpers';
 
-test('offline: external requests are aborted, the site works, console is clean', async ({ page, baseURL }) => {
+test('offline: only the tile host is tried, basemap falls back to local, the site works, console is clean', async ({ page, baseURL }) => {
   const origin = new URL(baseURL!).origin;
   const external: string[] = [];
   await page.route('**/*', (route) => {
@@ -40,14 +43,21 @@ test('offline: external requests are aborted, the site works, console is clean',
   });
   expect(painted).toBe(true);
 
-  expect(external, `unexpected external requests: ${external.join(', ')}`).toEqual([]);
-  expect(failed).toEqual([]);
+  // the basemap gives up quietly: no tiles, local style, nothing else to wait for
+  expect(await settledBasemap(page)).toBe('local');
+  await expect(page.getByTestId('map')).toHaveAttribute('data-basemap', 'local');
+
+  const foreign = external.filter((u) => !isAllowedExternal(u));
+  expect(foreign, `external requests outside the allowed host: ${foreign.join(', ')}`).toEqual([]);
+  const failedForeign = failed.filter((u) => !isAllowedExternal(u));
+  expect(failedForeign).toEqual([]);
   expect(watch.errors).toEqual([]);
 });
 
 test('offline: hard network loss after load (context offline) does not break interaction', async ({ page, context }) => {
   const watch = watchConsole(page);
   await openMap(page);
+  await settledBasemap(page);
   await context.setOffline(true);
   await page.getByTestId('rain-preset-10').click();
   await expect(page.getByTestId('tab-zones')).toHaveText(/Зоны \(0\)/);
@@ -62,9 +72,13 @@ test('offline: hard network loss after load (context offline) does not break int
 
 test('stage 2 stubs make no network requests and take no files', async ({ page }) => {
   await openMap(page);
+  await settledBasemap(page);
   await page.waitForLoadState('networkidle');
+  // basemap tiles are not the stubs' business: only the allowed tile host is excluded
   const requests: string[] = [];
-  page.on('request', (r) => requests.push(`${r.method()} ${r.url()}`));
+  page.on('request', (r) => {
+    if (!isAllowedExternal(r.url())) requests.push(`${r.method()} ${r.url()}`);
+  });
   await page.getByTestId('stub-photo').click({ force: true });
   await expect(page.locator('.toasts')).toContainText('этапе 2');
   await page.getByTestId('stub-chat').click({ force: true });
