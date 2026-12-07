@@ -26,6 +26,7 @@ uv run python scripts/eval_photos.py                     # оценка анал
 | `ARYKNET_DOCS` | нет | `1` (по умолчанию) — отдавать `/docs`, `/redoc`, `/openapi.json`; `0` — отключить (публичный стенд). Другое значение — ошибка при старте |
 | `ANTHROPIC_API_KEY` | нет | ключ Claude для `/analyze-photo` (без ключа — `503 photo_ai_unavailable`). Только в окружении backend (`.env`/секреты), никогда в коде и во frontend |
 | `ARYKNET_ANTHROPIC_API_KEY` | нет | тот же ключ под другим именем — для сред, которые вырезают `ANTHROPIC_API_KEY` из окружения процессов (например, облачные сессии Claude Code). Читается, только если `ANTHROPIC_API_KEY` пуст или не задан; при обоих побеждает `ANTHROPIC_API_KEY`. Передаётся SDK явно (`api_key=`). Те же правила хранения |
+| `ARYKNET_CORS_ORIGINS` | нет | origin фронтенда через запятую, например `https://aryk.example`; пусто — локальные `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`. Этот же список проверяет `Origin` у `/analyze-photo` (403). Только `scheme://host[:port]`: путь, `/` в конце, `*`, логин — ошибка при старте |
 | `ARYKNET_PHOTO_DAILY_LIMIT` | нет | сколько запросов к Claude из `/analyze-photo` в сутки UTC на весь процесс; пусто — 200, `0` — выключить. Не целое ≥ 0 — ошибка при старте |
 | `ARYKNET_PHOTO_DAILY_PER_IP` | нет | сколько запросов к Claude в сутки UTC с одного клиента (IPv4-адрес или IPv6-сеть /64); пусто — 25, `0` — никому. Не целое ≥ 0 — ошибка при старте |
 
@@ -43,7 +44,7 @@ uv run python scripts/eval_photos.py                     # оценка анал
 
 Тело больше 64 КБ — `413 {"detail": "request body too large"}`: сразу по `Content-Length`, а для chunked-запросов — по реально полученным байтам (ASGI-middleware `BodyLimit`). У `/analyze-photo` свой лимит (8 МиБ фото + 64 КиБ на оболочку формы), см. ниже. Заглушка `/chat` тело не читает и отвечает `501` при любом теле.
 
-CORS: только `http://localhost:5173`, `http://127.0.0.1:5173` и `http://localhost:4173` (vite preview для e2e), методы GET/POST, заголовок `Content-Type`, без credentials; браузеру открыт заголовок `Retry-After`. Авторизации нет: учётных записей нет, фото не хранятся.
+CORS: только origin из `ARYKNET_CORS_ORIGINS`, по умолчанию `http://localhost:5173`, `http://127.0.0.1:5173` и `http://localhost:4173` (vite preview для e2e); методы GET/POST, заголовок `Content-Type`, без credentials; браузеру открыт заголовок `Retry-After`. Авторизации нет: учётных записей нет, фото не хранятся.
 
 ## POST /analyze-photo
 
@@ -87,7 +88,7 @@ CORS: только `http://localhost:5173`, `http://127.0.0.1:5173` и `http://l
 
 | Код | `detail` | Когда |
 |---|---|---|
-| 403 | `origin_not_allowed` | есть заголовок `Origin`, и он не из списка CORS (защита от CSRF: multipart — «простой» запрос без preflight). Без `Origin` (curl, скрипты) запрос проходит |
+| 403 | `origin_not_allowed` | есть заголовок `Origin`, и он не из списка CORS (`ARYKNET_CORS_ORIGINS`) (защита от CSRF: multipart — «простой» запрос без preflight). Без `Origin` (curl, скрипты) запрос проходит |
 | 408 | `upload_timeout` | тело запроса не пришло целиком за 20 с (медленный или зависший клиент). Можно повторить |
 | 413 | `photo_too_large` | фото > 8 МиБ или тело > 8 МиБ + 64 КиБ: по `Content-Length` сразу, иначе по реально полученным байтам |
 | 415 | `unsupported_image` | не JPEG/PNG/WebP по сигнатуре (MPO — двухкадровый JPEG некоторых телефонов — принимается как JPEG, берётся кадр 0), не декодируется Pillow, больше пикселей, чем допускает формат (JPEG — 40 Мп, PNG — 24 Мп, WebP — 16 Мп: защита от decompression bomb), пустой файл |

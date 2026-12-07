@@ -13,6 +13,7 @@ import os
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -38,9 +39,47 @@ from .schemas import (
     StageTwoStub,
 )
 
-# The site runs on the Vite dev server (5173); vite preview (4173) is used by the e2e tests.
-# Nothing else may call the API from a browser.
-CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:4173"]
+# The site runs on the Vite dev server (5173); vite preview (4173) is used by the e2e tests. A deployment sets
+# its own list in ARYKNET_CORS_ORIGINS; nothing else may call the API from a browser.
+DEFAULT_CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:4173"]
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(item: str) -> str:
+    """One origin exactly as a browser sends it: scheme://host[:port], lowercase, no default port."""
+    try:
+        parts = urlsplit(item)
+        port = parts.port
+    except ValueError:
+        raise ValueError(f"ARYKNET_CORS_ORIGINS: {item!r} is not an origin") from None
+    scheme = parts.scheme.lower()
+    if (scheme not in _DEFAULT_PORTS or not parts.hostname or parts.username is not None
+            or parts.password is not None or parts.path or parts.query or parts.fragment or "*" in item):
+        raise ValueError(f"ARYKNET_CORS_ORIGINS: {item!r} must look like https://host[:port] "
+                         "(no path, trailing slash or wildcard)")
+    host = parts.hostname.lower()
+    host = f"[{host}]" if ":" in host else host
+    return f"{scheme}://{host}" if port in (None, _DEFAULT_PORTS[scheme]) else f"{scheme}://{host}:{port}"
+
+
+def cors_origins(value: str | None) -> list[str]:
+    """ARYKNET_CORS_ORIGINS: comma-separated origins; unset/empty -> the local dev list (SEC-08).
+
+    Used both by the CORS middleware and by the Origin check of /analyze-photo. A malformed entry fails the
+    start rather than silently allowing or blocking the site.
+    """
+    if value is None or not value.strip():
+        return list(DEFAULT_CORS_ORIGINS)
+    origins: list[str] = []
+    for item in value.split(","):
+        if item.strip() and (origin := _origin(item.strip())) not in origins:
+            origins.append(origin)
+    if not origins:
+        raise ValueError(f"ARYKNET_CORS_ORIGINS has no origins: {value!r}")
+    return origins
+
+
+CORS_ORIGINS = cors_origins(os.environ.get("ARYKNET_CORS_ORIGINS"))
 MAX_BODY_BYTES = 64 * 1024
 PHOTO_PATH = "/analyze-photo"
 # The photo itself may be MAX_PHOTO_BYTES (8 MiB); the rest is room for the multipart envelope and fields.

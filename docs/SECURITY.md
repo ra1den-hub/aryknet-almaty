@@ -11,7 +11,7 @@
 
 **API (backend)**
 - Нет пользователей, авторизации, БД и пользовательских данных; `/simulate` — чистая функция без состояния.
-- CORS: только `http://localhost:5173`, `http://127.0.0.1:5173` и `http://localhost:4173` (vite preview для e2e), методы GET/POST, заголовок `Content-Type`, без credentials.
+- CORS: только origin из `ARYKNET_CORS_ORIGINS` (SEC-08; по умолчанию `http://localhost:5173`, `http://127.0.0.1:5173` и `http://localhost:4173` — vite preview для e2e). Формат проверяется при старте: только `scheme://host[:port]`, без пути, `*` и логина; неверное значение не запускает сервер. Методы GET/POST, заголовок `Content-Type`, без credentials.
 - Валидация Pydantic: диапазоны, `extra="forbid"`, запрет `NaN`/`Infinity`, строгие числа (`true` и `"30"` не превращаются в числа), неизвестный `edge_id` — 422. `text/plain` (CORS-«простой» запрос) не исполняется.
 - Лимит тела 64 КБ: по `Content-Length` и по реально полученным байтам для chunked-запросов → 413.
 - Ответ 422 не отражает большой ввод: не больше 10 ошибок, `input` и ключи в `loc` обрезаются.
@@ -64,5 +64,5 @@
 ### Общее для публикации
 
 - `ARYKNET_DOCS=0` на публичном стенде (или осознанно оставить для жюри).
-- uvicorn с `--no-server-header`; CORS — заменить локальные origin на домен стенда.
+- uvicorn с `--no-server-header`; CORS — задать `ARYKNET_CORS_ORIGINS` = домен стенда (без локальных origin).
 - Перед production — повторный аудит безопасности.
