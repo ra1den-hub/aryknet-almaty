@@ -1,12 +1,14 @@
 /**
  * Flattens the map page waterfall. Without it the browser loads, one after another:
  * entry → map page chunk → data → MapLibre worker. `preloadMap()` starts all of them at once:
- * the page chunk, the map chunk (MapLibre), the `data/` files and the worker script.
+ * the page chunk, the map chunk (MapLibre), the files of the area in the address and the worker.
  *
  * Called when `/map` is rendered, on the hero in idle time and on hover/focus of "Open map".
+ * Only the requested area is fetched: other areas are separate chunks, loaded when opened.
  * Idempotent; failures are left to the real imports, which show the error state and retry.
  */
-import { loadSources } from '../data/sources';
+import { areaFromSearch, NO_AREAS_BUILT } from '../data/areas';
+import { loadAreaSources } from '../data/sources';
 import { MAPLIBRE_WORKER_URL } from './workerUrl';
 
 /** Upper bound for the idle wait on a busy page (the hero canvas animates continuously). */
@@ -26,13 +28,14 @@ function prefetch(href: string): void {
 
 const ignore = () => undefined;
 
+/** The area of the current address (the hero has none: the default area). */
 export function preloadMap(): void {
+  if (!NO_AREAS_BUILT) loadAreaSources(areaFromSearch(window.location.search)).catch(ignore);
   if (started) return;
   started = true;
   prefetch(MAPLIBRE_WORKER_URL);
   import('../pages/MapPage').catch(ignore);
   import('./MapView').catch(ignore);
-  loadSources().catch(ignore);
 }
 
 /** Hero: warm the map while the visitor reads, without competing with the hero's own work. */

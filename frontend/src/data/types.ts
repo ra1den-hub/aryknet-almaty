@@ -1,7 +1,7 @@
 import type { FeatureCollection, LineString, MultiLineString, Polygon } from 'geojson';
-import type { EngineGraph, RuntimeParams } from '../engine/types';
+import type { EngineGraph, LonLat, RuntimeParams } from '../engine/types';
 
-/** `data/scenarios.json` (architecture §5.5). */
+/** `data/areas/<id>/scenarios.json` (architecture §5.5, §18.4). */
 export interface Scenario {
   id: string;
   title_key: string;
@@ -18,7 +18,7 @@ export interface BackgroundProps {
   name?: string;
 }
 
-/** `data/streets.geojson`: all street lines of the frame plus the river (offline basemap). */
+/** `streets.geojson`: street lines of the area and the rivers (offline basemap). */
 export type BackgroundCollection = FeatureCollection<LineString | MultiLineString | Polygon, BackgroundProps>;
 
 export type BBox = [number, number, number, number];
@@ -29,10 +29,30 @@ export interface BuildingProps {
   levels?: number | null;
 }
 
-/** `data/buildings.geojson`: OSM footprints of the frame, drawn under streets and aryks. */
+/** `buildings.geojson`: OSM footprints of the frame, drawn under streets and aryks. */
 export type BuildingCollection = FeatureCollection<Polygon, BuildingProps>;
 
+/**
+ * Outline of an area, closed ring. `frame`: the pilot's rotated rectangle (drawn with corner ticks,
+ * DESIGN.md §4.6); `polygon`: an administrative boundary (dashed, no ticks, §10.4).
+ */
+export interface AreaOutline {
+  kind: 'frame' | 'polygon';
+  ring: LonLat[];
+}
+
+/** DESIGN.md §10: what the frontend derives from an area's graph after loading it. */
+export interface AreaTraits {
+  /** "Area with outlets": nodes with `outlet_kind` river or collector. */
+  drains: boolean;
+  /** "Dense area": more than 600 aryks. */
+  dense: boolean;
+  /** Streets with assumed street drains, most collector nodes first. */
+  assumedStreets: { ru: string; kk: string }[];
+}
+
 export interface Dataset {
+  area: string;
   graph: EngineGraph;
   params: RuntimeParams;
   background: BackgroundCollection;
@@ -40,6 +60,8 @@ export interface Dataset {
   buildings: BuildingCollection | null;
   scenarios: Scenario[];
   bbox: BBox;
-  /** True while Miku's real `aryk_graph.geojson` is not in `data/` yet. */
+  outline: AreaOutline;
+  traits: AreaTraits;
+  /** True only when no area is built at all and the dev grid is shown. */
   isMock: boolean;
 }
