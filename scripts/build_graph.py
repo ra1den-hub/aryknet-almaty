@@ -39,7 +39,8 @@ OVERPASS_MIRRORS = [
     "https://overpass.kumi.systems/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
 ]
-OPENTOPODATA_URL = "https://api.opentopodata.org/v1/srtm30m"
+OVERPASS_ATTEMPTS = 4  # per mirror, pauses 5/10/20/40 s (one bbox query for a district gets 504)
+OPENTOPODATA_URL ="https://api.opentopodata.org/v1/srtm30m"
 ELEV_BATCH = 100  # OpenTopoData public API: max 100 locations per request
 ELEV_PAUSE_S = 1.1  # ... and max 1 call per second
 
@@ -225,6 +226,14 @@ def short_kk(name: str) -> str:
     return name
 
 
+def short_river(name: str) -> str:
+    low = name.lower()
+    for p in ("река ", "р. "):
+        if low.startswith(p):
+            return name[len(p):]
+    return name
+
+
 def name_key(name: str) -> str:
     return short_ru(name).lower().replace("ё", "е").strip()
 
@@ -247,7 +256,7 @@ def fetch_overpass(query: str, offline: bool) -> dict[str, Any]:
 
     last_err = "no mirrors"
     for url in OVERPASS_MIRRORS:
-        for attempt in range(3):
+        for attempt in range(OVERPASS_ATTEMPTS):
             try:
                 log(f"overpass: {url} (attempt {attempt + 1})")
                 r = httpx.post(url, data={"data": query}, headers={"User-Agent": USER_AGENT}, timeout=180)
@@ -265,6 +274,38 @@ def fetch_overpass(query: str, offline: bool) -> dict[str, Any]:
             log(f"  failed: {last_err}")
             time.sleep(5 * 2**attempt)
     raise SystemExit(f"Overpass unavailable on all mirrors ({last_err})")
+
+
+def merge_overpass(parts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Join tile answers: elements deduplicated by (type, id), osm_base = the earliest tile timestamp."""
+    seen: dict[tuple[str, int], dict[str, Any]] = {}
+    for data in parts:
+        for el in data["elements"]:
+            seen.setdefault((el["type"], el["id"]), el)
+    stamps = sorted(d.get("osm3s", {}).get("timestamp_osm_base", "") for d in parts)
+    return {"osm3s": {"timestamp_osm_base": stamps[0] if stamps else ""},
+            "elements": [seen[k] for k in sorted(seen)]}
+
+
+def simplify(pts: list[tuple[float, float]], tol: float) -> list[tuple[float, float]]:
+    """Douglas-Peucker in metres; the end points are always kept."""
+    if tol <= 0 or len(pts) < 3:
+        return list(pts)
+    keep = [False] * len(pts)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(pts) - 1)]
+    while stack:
+        i, j = stack.pop()
+        best, k = -1.0, -1
+        for m in range(i + 1, j):
+            d = point_polyline_dist(pts[m], [pts[i], pts[j]])
+            if d > best:
+                best, k = d, m
+        if best > tol:
+            keep[k] = True
+            stack.append((i, k))
+            stack.append((k, j))
+    return [p for p, f in zip(pts, keep) if f]
 
 
 def fetch_elevations(points: list[tuple[float, float]], offline: bool) -> list[float] | None:
@@ -354,6 +395,17 @@ class Builder:
         self.outlet_streets: dict[str, list[str]] = {}
         w, s, e, n = self.area["bbox"]
         self.proj = Proj((s + n) / 2, (w + e) / 2)
+        # A district (architecture §18): the frame is an OSM boundary polygon, water also leaves
+        # through rivers and assumed collectors. The pilot keeps the four-street frame of §5.2.
+        self.polygon_mode = "boundary" in self.area
+        self.drains: dict[str, Any] = self.area.get("drains") or {}
+        self.rivers: dict[str, str] = {}  # node id -> river name (bridge outlets)
+        self.river_link: dict[str, str] = {}  # node id -> "valley" (else a bridge)
+        self.edge_outlets: set[str] = set()  # boundary outlets off the north street (§18.4)
+        self.collectors: set[str] = set()
+        self.collector_streets: list[str] = []
+        self.north_assumed: list[str] = []
+        self.river_lowered: dict[str, float] = {}
 
     # -- step 1: OSM
     def query(self) -> str:
@@ -371,8 +423,56 @@ class Builder:
         return (f'[out:json][timeout:120];(way["building"]({bb});'
                 f'relation["building"]["type"="multipolygon"]({bb}););out body geom;')
 
+    def tile_queries(self) -> list[str]:
+        """The same query as query(), split into nx × ny tiles (a whole district answers 504)."""
+        w, s, e, n = self.area["bbox"]
+        pad = 0.004
+        w, s, e, n = w - pad, s - pad, e + pad, n + pad
+        nx, ny = self.area.get("overpass_tiles", [1, 1])
+        out = []
+        for j in range(ny):
+            for i in range(nx):
+                tw, te = w + (e - w) * i / nx, w + (e - w) * (i + 1) / nx
+                ts, tn = s + (n - s) * j / ny, s + (n - s) * (j + 1) / ny
+                bb = f"{ts:.4f},{tw:.4f},{tn:.4f},{te:.4f}"
+                out.append(f'[out:json][timeout:120];(way["highway"]({bb});'
+                           f'way["waterway"~"^(ditch|drain|canal|river|stream)$"]({bb}););out body geom;')
+        return out
+
+    def boundary_query(self) -> str:
+        return f'[out:json][timeout:90];relation({int(self.area["boundary"]["osm_relation"])});out geom;'
+
+    def load_boundary(self) -> None:
+        """Outer ring of the OSM relation, simplified to boundary.simplify_m, counter-clockwise."""
+        data = fetch_overpass(self.boundary_query(), self.offline)
+        rel = next(el for el in data["elements"] if el["type"] == "relation")
+        parts = [[(p["lon"], p["lat"]) for p in m["geometry"]]
+                 for m in rel["members"] if m.get("type") == "way" and m.get("role") == "outer" and m.get("geometry")]
+        rings = join_rings(parts)
+        if not rings:
+            raise SystemExit("boundary: outer members do not form closed rings")
+        ring = max(rings, key=lambda r: polygon_area([self.proj.xy(*c) for c in r]))
+        if len(rings) > 1:
+            log(f"boundary: {len(rings)} outer rings, the largest is used")
+        pts = [self.proj.xy(*c) for c in ring[:-1]]
+        raw_area = polygon_area(pts)
+        tol = float(self.area["boundary"].get("simplify_m", 0))
+        simple = simplify(pts + [pts[0]], tol)[:-1]
+        if sum(simple[i - 1][0] * simple[i][1] - simple[i][0] * simple[i - 1][1] for i in range(len(simple))) < 0:
+            simple.reverse()  # counter-clockwise
+        self.ring = simple
+        self.boundary_meta = {"osm_relation": int(self.area["boundary"]["osm_relation"]),
+                              "name_ru": rel.get("tags", {}).get("name:ru"),
+                              "name_kk": rel.get("tags", {}).get("name:kk") or rel.get("tags", {}).get("name"),
+                              "osm_base": data.get("osm3s", {}).get("timestamp_osm_base", "")}
+        log(f"boundary: {len(ring) - 1} points -> {len(simple)} after {tol:g} m, "
+            f"area {raw_area / 1e6:.3f} km² (simplified {polygon_area(simple) / 1e6:.3f} km²)")
+
     def load_osm(self) -> None:
-        data = fetch_overpass(self.query(), self.offline)
+        if self.polygon_mode:
+            data = merge_overpass([fetch_overpass(q, self.offline) for q in self.tile_queries()])
+        else:
+            data = fetch_overpass(self.query(), self.offline)
         self.osm_base = data.get("osm3s", {}).get("timestamp_osm_base", "")
         self.ways = parse_ways(data)
         self.xy: dict[int, tuple[float, float]] = {}
@@ -381,8 +481,11 @@ class Builder:
                 self.xy[nid] = self.proj.xy(lon, lat)
         graph_ways = [w for w in self.ways if w.tags.get("highway") in GRAPH_HIGHWAYS and w.tags.get("name")]
         by_key: dict[str, list[Way]] = defaultdict(list)
+        # Spelling variants of one street (OSM has both "Райымбека" and "Раимбека") are one street.
+        alias = {name_key(a): name_key(self.area["north_street"]) for a in self.area.get("north_street_aliases", [])}
         for w in graph_ways:
-            by_key[name_key(w.tags.get("name:ru") or w.tags["name"])].append(w)
+            key = name_key(w.tags.get("name:ru") or w.tags["name"])
+            by_key[alias.get(key, key)].append(w)
         self.street_ways = dict(sorted(by_key.items()))
         self.ru: dict[str, str] = {}
         self.kk: dict[str, str] = {}
@@ -412,7 +515,33 @@ class Builder:
             return None
         return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
 
+    def inside_ext(self, p: tuple[float, float]) -> bool:
+        """Inside the frame extended by margin_m."""
+        if not self.polygon_mode:
+            return point_in_polygon(p, self.frame_ext)
+        return point_in_polygon(p, self.ring) or self.ring_dist(p) <= float(self.area["margin_m"])
+
+    def ring_dist(self, p: tuple[float, float]) -> float:
+        return point_polyline_dist(p, self.ring + [self.ring[0]])
+
+    def make_polygon_frame(self) -> None:
+        self.load_boundary()
+        self.north_keys = sorted({name_key(n) for n in [self.area["north_street"], *self.area.get("north_street_aliases", [])]}
+                                 & set(self.street_ways))
+        if not self.north_keys:
+            raise SystemExit(f"north street '{self.area['north_street']}' not found in OSM data")
+        self.frame = list(self.ring)
+        self.frame_area = polygon_area(self.ring)
+        m = float(self.area["margin_m"])
+        xs, ys = [p[0] for p in self.ring], [p[1] for p in self.ring]
+        # Only the bounding box of the extended frame is needed outside inside_ext().
+        self.frame_ext = [(min(xs) - m, min(ys) - m), (max(xs) + m, min(ys) - m),
+                          (max(xs) + m, max(ys) + m), (min(xs) - m, max(ys) + m)]
+
     def make_frame(self) -> None:
+        if self.polygon_mode:
+            self.make_polygon_frame()
+            return
         ks, kn = self.street_key(self.area["south_street"]), self.street_key(self.area["north_street"])
         kw, ke = self.street_key(self.area["west_street"]), self.street_key(self.area["east_street"])
         self.boundary = {"south": ks, "north": kn, "west": kw, "east": ke}
@@ -430,6 +559,7 @@ class Builder:
         self.frame = [corners["sw"], corners["se"], corners["ne"], corners["nw"]]  # CCW
         self.frame_area = polygon_area(self.frame)
         self.frame_ext = expand_convex(self.frame, float(self.area["margin_m"]))
+        self.north_keys = [kn]
 
     # -- step 2: nodes = merged intersections of named streets
     def make_nodes(self) -> None:
@@ -465,7 +595,7 @@ class Builder:
             c = Cluster(sorted(members), x, y)
             for m in members:
                 c.keys |= keys_at[m]
-            c.inside = point_in_polygon((x, y), self.frame_ext)
+            c.inside = self.inside_ext((x, y))
             idx = len(self.clusters)
             self.clusters.append(c)
             for m in members:
@@ -588,6 +718,91 @@ class Builder:
                 log(f"drop isolated node {nid}")
                 del self.nodes[nid]
 
+    # -- district: river bridges become nodes (§18.4)
+    def river_lines(self) -> list[tuple[str, list[tuple[float, float]]]]:
+        kinds = set(self.drains["river"]["waterways"])
+        out = []
+        for w in self.ways:
+            name = w.tags.get("name:ru") or w.tags.get("name")
+            if w.tags.get("waterway") in kinds and name:
+                out.append((short_river(name), [self.proj.xy(*c) for c in w.coords]))
+        return out
+
+    def add_bridges(self) -> None:
+        """A named street crossing a river gets an outlet node at the crossing (a bridge or culvert).
+
+        A crossing closer than drains.river.snap_m to an intersection makes that intersection the
+        river node instead of adding a node next to it. Node ids are reassigned afterwards by (lat, lon).
+        """
+        snap = float(self.drains["river"]["snap_m"])
+        rivers = self.river_lines()
+        river_segs = []
+        for name, pts in rivers:
+            for a, b in zip(pts, pts[1:]):
+                river_segs.append((min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]), a, b, name))
+        new_segments: list[dict[str, Any]] = []
+        bridge_no = 0
+        for seg in self.segments:
+            pts = seg["pts"]
+            x0, y0 = min(p[0] for p in pts), min(p[1] for p in pts)
+            x1, y1 = max(p[0] for p in pts), max(p[1] for p in pts)
+            cand = [r for r in river_segs if r[0] <= x1 and r[2] >= x0 and r[1] <= y1 and r[3] >= y0]
+            hits: list[tuple[float, tuple[float, float], str]] = []
+            acc = 0.0
+            for a, b in zip(pts, pts[1:]):
+                for _, _, _, _, ra, rb, name in cand:
+                    x = seg_intersection(a, b, ra, rb)
+                    if x is not None:
+                        hits.append((acc + dist(a, x), x, name))
+                acc += dist(a, b)
+            hits.sort(key=lambda h: (h[0], h[2]))
+            kept: list[tuple[float, tuple[float, float], str]] = []
+            for h in hits:  # one crossing per river channel: drop repeats closer than snap_m
+                if not kept or h[0] - kept[-1][0] >= snap:
+                    kept.append(h)
+            stops = [(0.0, seg["a"])]
+            for t, x, name in kept:
+                if t <= snap:
+                    self.rivers.setdefault(seg["a"], name)
+                elif seg["length"] - t <= snap:
+                    self.rivers.setdefault(seg["b"], name)
+                else:
+                    bridge_no += 1
+                    bid = f"b{bridge_no:04d}"
+                    self.nodes[bid] = Cluster([], x[0], x[1], {seg["key"]}, True, bid)
+                    self.rivers[bid] = name
+                    stops.append((t, bid))
+            if len(stops) == 1:
+                new_segments.append(seg)
+                continue
+            stops.append((seg["length"], seg["b"]))
+            for (t0, u), (t1, v) in zip(stops, stops[1:]):
+                cu, cv = self.nodes[u], self.nodes[v]
+                piece = [(cu.x, cu.y)] + sub_polyline_interior(pts, t0, t1) + [(cv.x, cv.y)]
+                new_segments.append({"a": u, "b": v, "key": seg["key"], "pts": piece, "highway": seg["highway"],
+                                     "length": polyline_len(piece)})
+        log(f"rivers: {len(self.rivers)} river nodes ({bridge_no} new bridge nodes) on "
+            f"{sorted({n for n, _ in rivers})}")
+        # Reassign ids by (lat, lon) as in make_nodes, then re-key the segments.
+        ordered = sorted(self.nodes.values(), key=lambda c: (self.proj.lonlat(c.x, c.y)[1], self.proj.lonlat(c.x, c.y)[0]))
+        width = max(3, len(str(len(ordered))))
+        remap = {c.id: f"n{k + 1:0{width}d}" for k, c in enumerate(ordered)}
+        for c in ordered:
+            c.id = remap[c.id]
+        self.nodes = {c.id: c for c in ordered}
+        self.rivers = {remap[k]: v for k, v in self.rivers.items()}
+        segs = []
+        for seg in new_segments:
+            a, b = remap[seg["a"]], remap[seg["b"]]
+            pts = seg["pts"] if a < b else list(reversed(seg["pts"]))
+            segs.append({**seg, "a": min(a, b), "b": max(a, b), "pts": pts})
+        segs.sort(key=lambda sg: (sg["a"], sg["b"], sg["key"]))
+        self.segments = segs
+        self.neigh = defaultdict(list)
+        for i, sg in enumerate(self.segments):
+            self.neigh[sg["a"]].append((sg["b"], i))
+            self.neigh[sg["b"]].append((sg["a"], i))
+
     # -- step 3: elevations
     def make_elevations(self) -> None:
         ids = sorted(self.nodes)
@@ -603,6 +818,8 @@ class Builder:
             self.raw = dict(zip(ids, [900.0 - slope * (y - y0) for y in ys]))
             self.elev = dict(self.raw)
             log("elevation: SYNTHETIC plane (OpenTopoData unavailable)")
+            if self.polygon_mode:
+                self.elev = self.fill_district(dict(self.raw))
             return
         self.elev_source = "srtm30m"
         self.raw = dict(zip(ids, raw))
@@ -622,7 +839,65 @@ class Builder:
         for i, x, y, z in zip(ids, xs, ys, raw):
             p = coef[0] + coef[1] * x + coef[2] * y
             blended[i] = p + w * (z - p)
+        if self.polygon_mode:
+            self.elev = self.fill_district(blended)
+            return
         self.elev = self.fill_pits(blended)
+
+    def fill_district(self, z: dict[str, float]) -> dict[str, float]:
+        """Pit filling of a district; a lowland on a river bank drains into the river (valley rule).
+
+        SRTM lowlands whose lowest node is closer than drains.river.valley_m to a river line are the
+        slope of the river valley, not a closed pond: that node becomes a river outlet and the pits are
+        filled again with it as one more seed.
+        """
+        valley_m = float(self.drains["river"].get("valley_m", 0))
+        lines = self.river_lines()
+        while True:  # a filled valley lowland may uncover the next one up the bank
+            filled = self.fill_pits(self.prepare_district_drains(z))
+            added = []
+            for lw in self.lowland_info:
+                low = min(lw["nodes"], key=lambda n: (z[n], n))
+                c = self.nodes[low]
+                d, name = min((point_polyline_dist((c.x, c.y), pts), nm) for nm, pts in lines)
+                if d <= valley_m:
+                    self.rivers[low] = name
+                    self.river_link[low] = "valley"
+                    added.append(f"{low} ({name}, {d:.0f} m, lowland depth {lw['depth_m']} m)")
+            if not added:
+                return filled
+            log(f"rivers: lowlands on a river bank drain into it: {added}")
+
+    def prepare_district_drains(self, z: dict[str, float]) -> dict[str, float]:
+        """Before pit filling (§18.4): bridges sit below their street neighbours, edge exits become outlets.
+
+        A river runs in a cut below the street, so every aryk at a bridge flows into the river: the bridge
+        node is lowered 1 cm below its lowest neighbour when SRTM puts it higher (logged). A node within
+        drains.boundary.edge_m of the boundary without a lower neighbour, whose street leaves the district
+        downhill, is a boundary outlet like the north street.
+        """
+        z = dict(z)
+        for r in sorted(self.rivers):
+            low = min(z[j] for j, _ in self.neigh[r]) - 0.01
+            if z[r] > low:
+                self.river_lowered[r] = z[r] - low
+                z[r] = low
+        if self.river_lowered:
+            worst = max(self.river_lowered.items(), key=lambda kv: kv[1])
+            log(f"elevation: {len(self.river_lowered)} of {len(self.rivers)} bridges lowered below their "
+                f"neighbours (max {worst[1]:.2f} m at {worst[0]})")
+        edge_m = float(self.drains["boundary"]["edge_m"])
+        north = set(self.north_keys)
+        for i in sorted(self.nodes):
+            c = self.nodes[i]
+            if i in self.rivers or north & c.keys or self.ring_dist((c.x, c.y)) > edge_m:
+                continue
+            if any(z[j] < z[i] for j, _ in self.neigh[i]):
+                continue
+            if self.downhill_exits(i):
+                self.edge_outlets.add(i)
+        log(f"boundary: {len(self.edge_outlets)} edge exits besides the north street: {sorted(self.edge_outlets)}")
+        return z
 
     def fill_pits(self, z: dict[str, float]) -> dict[str, float]:
         """Priority-flood from outlets; pits shallower than pit_min_depth_m are filled (+1 cm per step)."""
@@ -643,6 +918,7 @@ class Builder:
         min_depth = float(self.build["elevation"]["pit_min_depth_m"])
         out = dict(z)
         self.lowlands: list[str] = []
+        self.lowland_info: list[dict[str, Any]] = []
         done: set[str] = set()
         for start in sorted(raised):
             if start in done:
@@ -662,6 +938,7 @@ class Builder:
                     out[i] = filled[i]
             else:
                 self.lowlands.extend(sorted(comp))
+                self.lowland_info.append({"nodes": sorted(comp), "depth_m": round(depth, 2)})
                 log(f"elevation: lowland kept ({len(comp)} nodes, depth {depth:.2f} m): {sorted(comp)}")
         return out
 
@@ -673,18 +950,26 @@ class Builder:
         (Manning, same lining rules, slope of the fitted elevation plane along the street),
         and never less than build.outlet.min_lps.
         """
+        total = 0.0
+        self.outlet_streets.setdefault(nid, [])
+        for key, q in self.downhill_exits(nid):
+            total += q
+            self.outlet_streets[nid].append(self.ru[key])
+        return max(total, float(self.build["outlet"]["min_lps"]))
+
+    def downhill_exits(self, nid: str) -> list[tuple[str, float]]:
+        """Streets of the node that leave the frame downhill, with what their aryks carry (l/s)."""
         cfg = self.build["outlet"]
         node = self.nodes[nid]
-        total = 0.0
+        out: list[tuple[str, float]] = []
         reach = float(cfg["continuation_search_m"])
-        self.outlet_streets.setdefault(nid, [])
         for key in sorted(node.keys & set(self.street_ways)):
             far = None
             for w in self.street_ways[key]:
                 for c in w.coords:
                     p = self.proj.xy(*c)
                     d = dist(p, (node.x, node.y))
-                    if d <= reach and not point_in_polygon(p, self.frame_ext):
+                    if d <= reach and not self.inside_ext(p):
                         nearest = min(self.nodes.values(), key=lambda c: (dist(p, (c.x, c.y)), c.id))
                         if nearest.id != nid:
                             continue  # this continuation leaves the frame through another node
@@ -703,13 +988,14 @@ class Builder:
             typ = "concreted" if hw == "primary" else "open"
             q = sides * manning(self.build["manning"], wc, typ, downhill)
             if q > 0:
-                total += q
-                self.outlet_streets[nid].append(self.ru[key])
-        return max(total, float(cfg["min_lps"]))
+                out.append((key, q))
+        return out
 
     def outlet_ids(self) -> list[str]:
-        north = self.boundary["north"]
-        return sorted(i for i, c in self.nodes.items() if north in c.keys)
+        """Terminal outlets: the north street; for a district also edge exits and river bridges (§18.4)."""
+        north = set(self.north_keys)
+        out = {i for i, c in self.nodes.items() if north & c.keys}
+        return sorted(out | self.edge_outlets | set(self.rivers))
 
     # -- steps 4-8 and output
     def assemble(self) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -738,19 +1024,25 @@ class Builder:
                         best = cand
             surface_to[i] = best[2] if best else None
 
+        if self.polygon_mode:
+            self.collectors = self.find_collectors(surface_to)
+
         # catchment: frame area × share, proportional to half the incident street length, clamped
         cat_p = b["catchment"]
-        total = self.frame_area * float(cat_p["share"])
+        # A district may override only the share (§18.4, the fallback calibration lever); the reason
+        # is recorded in docs/model_card.md.
+        total = self.frame_area * float(self.area.get("catchment_share", cat_p["share"]))
         weight = {i: 0.5 * sum(self.segments[si]["length"] for _, si in self.neigh[i]) for i in ids}
         catchment = distribute(total, weight, float(cat_p["min_m2"]), float(cat_p["max_m2"]),
                                float(cat_p["default_m2"]))
 
         node_streets = {i: sorted(self.nodes[i].keys & set(self.street_ways),
                                   key=lambda k: (self.best_rank(k), self.ru[k])) for i in ids}
+        aryks, streets = self.make_aryks(order, elev, node_streets)
         features: list[dict[str, Any]] = []
         for i in order_ids:
             ks = node_streets[i]
-            features.append(feature_point(lonlat[i], {
+            props = {
                 "kind": "node", "id": i, "elev_m": elev[i], "order": order[i],
                 "label": " × ".join(self.ru[k] for k in ks),
                 "label_kk": " × ".join(self.kk[k] for k in ks),
@@ -760,9 +1052,11 @@ class Builder:
                 "outlet_capacity_lps": round(self.outlet_capacity(i), 3) if i in outlets else 0,
                 "is_sink": surface_to[i] is None and i not in outlets,
                 "surface_to": surface_to[i],
-            }))
+            }
+            if self.polygon_mode:
+                self.district_node_props(i, props, aryks)
+            features.append(feature_point(lonlat[i], props))
 
-        aryks, streets = self.make_aryks(order, elev, node_streets)
         features.extend(sorted(aryks, key=lambda f: f["properties"]["id"]))
         features.extend(sorted(streets, key=lambda f: f["properties"]["id"]))
         ext_ll = [self.proj.lonlat(*p) for p in self.frame_ext]
@@ -780,6 +1074,125 @@ class Builder:
         graph = {"type": "FeatureCollection", "meta": meta, "features": features}
         return graph, self.make_display(ext_ll)
 
+    def find_collectors(self, surface_to: dict[str, str | None]) -> set[str]:
+        """Assumed street drains (§18.4): nodes of primary/secondary streets running across the slope.
+
+        A segment is across the slope when the angle between it and the gradient of the fitted plane is
+        more than min_angle_deg. A street qualifies when such segments, away from the district boundary
+        (farther than drains.boundary.edge_m: the boundary streets are not intermediate interceptions),
+        are at least min_length_m long and at least half of its segments of these classes.
+        The list of streets comes out of OSM, not out of code; it is logged and kept in the graph meta.
+        """
+        cfg = self.drains["collector"]
+        classes = set(cfg["street_classes"])
+        cos_max = math.cos(math.radians(float(cfg["min_angle_deg"])))
+        edge_m = float(self.drains["boundary"]["edge_m"])
+        gx, gy = self.plane[1], self.plane[2]
+        gn = math.hypot(gx, gy)
+        total: dict[str, float] = defaultdict(float)
+        across: dict[str, float] = defaultdict(float)
+        across_segs: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for sg in self.segments:
+            if sg["highway"] not in classes:
+                continue
+            (ax, ay), (bx, by) = sg["pts"][0], sg["pts"][-1]
+            dx, dy = bx - ax, by - ay
+            ln = math.hypot(dx, dy)
+            total[sg["key"]] += sg["length"]
+            if ln == 0 or gn == 0 or abs(dx * gx + dy * gy) / (ln * gn) >= cos_max:
+                continue
+            if sg["key"] not in self.north_keys and self.ring_dist(((ax + bx) / 2, (ay + by) / 2)) <= edge_m:
+                continue
+            across[sg["key"]] += sg["length"]
+            across_segs[sg["key"]].append(sg)
+        qualified = sorted(k for k in across if across[k] >= float(cfg["min_length_m"]) and across[k] >= 0.5 * total[k])
+        # The north street is a boundary: its nodes stay terminal boundary outlets. When it qualifies
+        # (Райымбека does), its assumed drains are added to them (district_node_props), the same rule.
+        self.north_assumed = [k for k in qualified if k in self.north_keys]
+        streets = [k for k in qualified if k not in self.north_keys]
+        terminal = set(self.outlet_ids())
+        out: set[str] = set()
+        for k in streets:
+            for sg in across_segs[k]:
+                for nid in (sg["a"], sg["b"]):
+                    if nid in terminal:
+                        continue
+                    if surface_to[nid] is None:
+                        log(f"collector: {nid} skipped, a lowland node keeps its zone")
+                        continue
+                    out.add(nid)
+        self.collector_streets = [self.ru[k] for k in streets]
+        log(f"collectors: {len(out)} nodes on {self.collector_streets} "
+            f"(across-slope length, m: {[round(across[k]) for k in streets]}); "
+            f"assumed drains on the north street: {[self.ru[k] for k in self.north_assumed]}")
+        return out
+
+    def district_node_props(self, nid: str, props: dict[str, Any], aryks: list[dict[str, Any]]) -> None:
+        """outlet_kind, capacities and inlet_fraction of a district node (§18.4)."""
+        if nid in self.rivers:
+            river = self.rivers[nid]
+            props["label"] = f"{props['label']} × р. {river}"
+            props["label_kk"] = f"{props['label_kk']} × {river} өзені"
+            props.update(outlet_kind="river", outlet_capacity_lps=float(self.drains["river"]["capacity_lps"]),
+                         inlet_fraction=1, river=river, river_link=self.river_link.get(nid, "bridge"),
+                         source="osm")
+        elif nid in self.collectors:
+            cap = self.assumed_capacity(nid, aryks)
+            if cap > 0:
+                props.update(is_outlet=True, outlet_kind="collector", outlet_capacity_lps=round(cap, 3),
+                             inlet_fraction=self.drains["collector"]["inlet_fraction"], source="generated")
+            else:
+                self.collectors.discard(nid)
+        elif props["is_outlet"]:
+            props["outlet_kind"] = "boundary"
+            if set(self.north_assumed) & self.nodes[nid].keys:
+                cap = self.assumed_capacity(nid, aryks)
+                if cap > 0:
+                    props.update(outlet_capacity_lps=round(props["outlet_capacity_lps"] + cap, 3),
+                                 assumed_capacity_lps=round(cap, 3),
+                                 inlet_fraction=self.drains["collector"]["inlet_fraction"])
+
+    def assumed_capacity(self, nid: str, aryks: list[dict[str, Any]]) -> float:
+        """Assumed street drain at a node: drains.collector.capacity_lps by width class of each incoming aryk."""
+        caps = self.drains["collector"]["capacity_lps"]
+        return sum(float(caps[a["properties"]["width_class"]]) for a in aryks if a["properties"]["to"] == nid)
+
+    def boundary_fc(self) -> dict[str, Any]:
+        """boundary.geojson: the district ring (simplified), for the backend and the map outline."""
+        ring = [[round(c, 6) for c in self.proj.lonlat(*p)] for p in self.ring]
+        ring.append(ring[0])
+        return {"type": "FeatureCollection",
+                "meta": {"area": self.area_id, **self.boundary_meta,
+                         "simplify_m": self.area["boundary"].get("simplify_m", 0),
+                         "area_m2": round(self.frame_area, 1),
+                         "attribution": "© OpenStreetMap contributors (ODbL)"},
+                "features": [{"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [ring]},
+                              "properties": {"kind": "boundary", "id": self.area_id,
+                                             "name_ru": self.boundary_meta["name_ru"],
+                                             "name_kk": self.boundary_meta["name_kk"]}}]}
+
+    def district_summary(self, graph_text: str) -> dict[str, Any]:
+        """Size budget (fails the build when exceeded), drains and SRTM lowlands for a manual review."""
+        import gzip
+
+        raw = len(graph_text.encode("utf-8"))
+        gz = len(gzip.compress(graph_text.encode("utf-8"), compresslevel=9, mtime=0))
+        budget = self.area.get("size_budget") or {}
+        if raw > budget.get("bytes", math.inf) or gz > budget.get("gzip_bytes", math.inf):
+            raise SystemExit(f"self-check: graph is {raw} B / {gz} B gzip, budget {budget}")
+        lonlat = {i: self.proj.lonlat(c.x, c.y) for i, c in self.nodes.items()}
+        return {
+            "size_bytes": raw,
+            "size_gzip_bytes": gz,
+            "rivers": {nid: self.rivers[nid] for nid in sorted(self.rivers)},
+            "rivers_lowered_m": {nid: round(v, 2) for nid, v in sorted(self.river_lowered.items())},
+            "edge_outlets": sorted(self.edge_outlets),
+            "collector_streets": self.collector_streets,
+            "north_street_assumed_drains": [self.ru[k] for k in self.north_assumed],
+            "lowlands": [{**lw, "at": [[round(c, 5) for c in lonlat[n]] for n in lw["nodes"]][:3]}
+                         for lw in self.lowland_info],
+        }
+
     def best_rank(self, key: str) -> int:
         return min(CLASS_RANK[w.tags["highway"]] for w in self.street_ways[key])
 
@@ -791,10 +1204,16 @@ class Builder:
         aryks: list[dict[str, Any]] = []
         streets: list[dict[str, Any]] = []
         used_ids: set[str] = set()
+        tol = float(self.area.get("simplify_m", 0))  # size budget of a district (§18.3); pilot: 0
+
+        def geom_ll(pts):
+            return [self.proj.lonlat(*p) for p in simplify(pts, tol)]
+
         for seg in self.segments:
             a, bb = seg["a"], seg["b"]
             sid = unique_id(f"s_{a}_{bb}", used_ids)
-            streets.append(feature_line([self.proj.lonlat(*p) for p in seg["pts"]], {
+            frm0 = a if order[a] < order[bb] else bb
+            streets.append(feature_line(geom_ll(seg["pts"]), {
                 "kind": "street", "id": sid, "a": a, "b": bb, "name": self.ru[seg["key"]],
                 "name_kk": self.kk[seg["key"]], "highway": seg["highway"], "length_m": round(seg["length"], 2)}))
             frm, to = (a, bb) if order[a] < order[bb] else (bb, a)
@@ -802,7 +1221,8 @@ class Builder:
             hw = seg["highway"]
             sides = {"primary": ["L", "R"], "secondary": ["L", "R"], "tertiary": ["L", "R"],
                      "residential": ["R"], "unclassified": ["R"], "pedestrian": []}[hw]
-            matches = {s: self.match_osm(pts, s, osm_lines, float(g["osm_snap_m"])) for s in ("L", "R")}
+            near = near_lines(pts, osm_lines, float(g["osm_snap_m"]))
+            matches = {s: self.match_osm(pts, s, near, float(g["osm_snap_m"])) for s in ("L", "R")}
             length = seg["length"]
             slope = max(0.0, (elev[frm] - elev[to]) / max(length, 1.0))
             to_major = any(self.best_rank(k) <= CLASS_RANK["secondary"] for k in node_streets[to] if k != seg["key"])
@@ -810,6 +1230,8 @@ class Builder:
                 m = matches[side]
                 if side not in sides and m is None:
                     continue
+                if frm0 in self.rivers:
+                    continue  # water at a river node is in the river: no aryk leaves it (two bridges in a row)
                 wc = {"primary": "wide", "secondary": "wide", "tertiary": "medium"}.get(hw, "narrow")
                 typ = "pipe" if to_major else ("concreted" if hw == "primary" else "open")
                 off = float(g["side_offset_m"])
@@ -826,7 +1248,7 @@ class Builder:
                     q = min(q, float(b["pipe_capacity_lps"][wc]))
                 geom = offset_polyline(pts, off if side == "L" else -off)
                 aid = unique_id(f"a_{frm}_{to}_{side}", used_ids)
-                aryks.append(feature_line([self.proj.lonlat(*p) for p in geom], {
+                aryks.append(feature_line(geom_ll(geom), {
                     "kind": "aryk", "id": aid, "from": frm, "to": to, "street": self.ru[seg["key"]],
                     "street_kk": self.kk[seg["key"]], "side": "left" if side == "L" else "right",
                     "width_class": wc, "type": typ, "base_capacity_lps": round(q, 3), "k_clog": 0,
@@ -895,7 +1317,7 @@ class Builder:
         for way in self.ways:
             hw = way.tags.get("highway")
             ww = way.tags.get("waterway")
-            if hw in DISPLAY_HIGHWAYS:
+            if hw in DISPLAY_HIGHWAYS and not self.polygon_mode:
                 props = {"kind": "street", "id": f"w{way.id}", "highway": hw,
                          "name": short_ru(way.tags.get("name:ru") or way.tags.get("name") or "") or None}
             elif ww in RIVER_WATERWAYS:
@@ -925,6 +1347,17 @@ class Builder:
                 "meta": {"area": self.area_id, "osm_base": self.osm_base,
                          "attribution": "© OpenStreetMap contributors (ODbL)"},
                 "features": feats}
+
+
+def near_lines(pts, lines, snap: float):
+    """Waterway segments whose bounding box comes within `snap` of the polyline's box (same order).
+
+    Only a speed-up for a district: match_osm ignores every segment farther than `snap` anyway.
+    """
+    x0, y0 = min(p[0] for p in pts) - snap, min(p[1] for p in pts) - snap
+    x1, y1 = max(p[0] for p in pts) + snap, max(p[1] for p in pts) + snap
+    return [ln for ln in lines if min(ln[0][0], ln[1][0]) <= x1 and max(ln[0][0], ln[1][0]) >= x0
+            and min(ln[0][1], ln[1][1]) <= y1 and max(ln[0][1], ln[1][1]) >= y0]
 
 
 def display_box(ext_ll) -> tuple[float, float, float, float]:
@@ -1149,6 +1582,20 @@ def self_check(graph: dict[str, Any]) -> dict[str, Any]:
             errors.append(f"aryk {a['id']} without capacity")
     if not any(n["is_outlet"] for n in nodes.values()):
         errors.append("no outlet")
+    has_out = {a["from"] for a in aryks}
+    for nid, n in nodes.items():  # district drains (§18.4); the pilot has none of these fields
+        kind = n.get("outlet_kind")
+        if kind is not None and not n["is_outlet"]:
+            errors.append(f"node {nid}: outlet_kind without is_outlet")
+        if "inlet_fraction" in n and not 0 <= n["inlet_fraction"] <= 1:
+            errors.append(f"node {nid}: inlet_fraction outside 0..1")
+        if n.get("assumed_capacity_lps", 0) > n["outlet_capacity_lps"] or (
+                "assumed_capacity_lps" in n and kind != "boundary"):
+            errors.append(f"node {nid}: assumed_capacity_lps only on boundary outlets, within outlet_capacity_lps")
+        if kind == "collector" and not n["surface_to"]:
+            errors.append(f"collector {nid} without surface_to")
+        if kind == "river" and (n["surface_to"] or nid in has_out or n.get("inlet_fraction") != 1):
+            errors.append(f"river node {nid} must be terminal (no surface_to, no outgoing aryks, inlet_fraction 1)")
     for nid, n in nodes.items():
         if not (n["surface_to"] or n["is_sink"] or n["is_outlet"]):
             errors.append(f"node {nid}: no surface_to / sink / outlet")
@@ -1172,6 +1619,9 @@ def self_check(graph: dict[str, Any]) -> dict[str, Any]:
         "catchment_sum_m2": round(sum(n["catchment_m2"] for n in nodes.values()), 1),
         "area_m2": graph["meta"]["area_m2"],
         "elevation_source": graph["meta"]["elevation_source"],
+        "outlets_by_kind": {k: sum(1 for n in nodes.values() if n["is_outlet"]
+                                   and n.get("outlet_kind", "boundary") == k) for k in ("boundary", "river", "collector")},
+        "aryks_osm_share": round(sum(1 for a in aryks if a["source"] == "osm") / max(len(aryks), 1), 4),
     }
 
 
@@ -1184,6 +1634,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--params", type=Path, default=DATA / "model_params.json", help="model parameters (calibration runs)")
     ap.add_argument("--streets-out", type=Path, default=None, help="default data/areas/<area>/streets.geojson")
     ap.add_argument("--buildings-out", type=Path, default=None, help="default data/areas/<area>/buildings.geojson")
+    ap.add_argument("--boundary-out", type=Path, default=None, help="district only; default data/areas/<area>/boundary.geojson")
     args = ap.parse_args(argv)
 
     params = json.loads(args.params.read_text(encoding="utf-8"))
@@ -1192,25 +1643,41 @@ def main(argv: list[str] | None = None) -> int:
     b.make_frame()
     b.make_nodes()
     b.make_segments()
+    if b.polygon_mode:
+        b.add_bridges()
     b.make_elevations()
     graph, display = b.assemble()
     summary = self_check(graph)
     ext_ll = [b.proj.lonlat(*p) for p in b.frame_ext]
-    buildings = make_buildings(fetch_overpass(b.buildings_query(), b.offline), display_box(ext_ll), b.area_id)
-    summary["buildings"] = len(buildings["features"])
+    with_buildings = bool(b.area.get("buildings", True))  # a district has none: OpenFreeMap draws them (§18.3)
+    buildings = None
+    if with_buildings:
+        buildings = make_buildings(fetch_overpass(b.buildings_query(), b.offline), display_box(ext_ll), b.area_id)
+        summary["buildings"] = len(buildings["features"])
     for nid, sts in sorted(b.outlet_streets.items()):
         log(f"outlet {nid}: continues along {sts or '-'}")
 
     area_dir = DATA / "areas" / b.area_id
-    area_dir.mkdir(parents=True, exist_ok=True)
     out = args.out or area_dir / "aryk_graph.geojson"
     sout = args.streets_out or area_dir / "streets.geojson"
     bout = args.buildings_out or area_dir / "buildings.geojson"
-    out.write_text(dump_fc(graph), encoding="utf-8")
+    graph_text = dump_fc(graph)
+    written = [out, sout]
+    if b.polygon_mode:
+        summary.update(b.district_summary(graph_text))
+    for path in written:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(graph_text, encoding="utf-8")
     sout.write_text(dump_fc(display), encoding="utf-8")
-    bout.write_text(dump_fc(buildings), encoding="utf-8")
+    if buildings is not None:
+        bout.write_text(dump_fc(buildings), encoding="utf-8")
+        written.append(bout)
+    if b.polygon_mode:
+        bdout = args.boundary_out or area_dir / "boundary.geojson"
+        bdout.write_text(dump_fc(b.boundary_fc()), encoding="utf-8")
+        written.append(bdout)
     print(json.dumps(summary, ensure_ascii=False, indent=1))
-    print(f"wrote {out}, {sout} and {bout}", file=sys.stderr)
+    print(f"wrote {', '.join(str(p) for p in written)}", file=sys.stderr)
     return 0
 
 
