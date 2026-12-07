@@ -38,6 +38,12 @@ class Node:
     outlet_capacity_lps: float
     is_sink: bool
     surface_to: str | None
+    # Architecture §18.4: share of the street flow taken into the node's aryks/outlet; None -> runtime value.
+    inlet_fraction: float | None = None
+    # "boundary" | "river" | "collector" for outlets (absent in the pilot = "boundary"); None otherwise.
+    outlet_kind: str | None = None
+    # Part of a boundary outlet's capacity that is an assumed street drain (§18.4); 0 in the pilot.
+    assumed_capacity_lps: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -70,6 +76,15 @@ def load_graph(geojson: Mapping[str, Any]) -> Graph:
         kind = p["kind"]
         if kind == "node":
             lon, lat = feat["geometry"]["coordinates"][:2]
+            inlet_fraction = p.get("inlet_fraction")
+            if inlet_fraction is not None:
+                inlet_fraction = float(inlet_fraction)
+                if not 0.0 <= inlet_fraction <= 1.0:
+                    raise ValueError(f"node {p['id']}: inlet_fraction must be within 0..1")
+            is_outlet = bool(p["is_outlet"])
+            outlet_kind = p.get("outlet_kind") or ("boundary" if is_outlet else None)
+            if outlet_kind not in (None, "boundary", "river", "collector") or (outlet_kind is not None) != is_outlet:
+                raise ValueError(f"node {p['id']}: bad outlet_kind {outlet_kind!r}")
             nodes[p["id"]] = Node(
                 id=p["id"],
                 order=int(p["order"]),
@@ -77,10 +92,13 @@ def load_graph(geojson: Mapping[str, Any]) -> Graph:
                 lat=float(lat),
                 label=p.get("label", p["id"]),
                 catchment_m2=float(p["catchment_m2"]),
-                is_outlet=bool(p["is_outlet"]),
+                is_outlet=is_outlet,
                 outlet_capacity_lps=float(p.get("outlet_capacity_lps") or 0.0),
                 is_sink=bool(p["is_sink"]),
                 surface_to=p.get("surface_to"),
+                inlet_fraction=inlet_fraction,
+                outlet_kind=outlet_kind,
+                assumed_capacity_lps=float(p.get("assumed_capacity_lps") or 0.0),
             )
         elif kind == "aryk":
             aryks[p["id"]] = Aryk(
@@ -180,7 +198,8 @@ def simulate(graph: Graph, params: Mapping[str, Any], inp: Mapping[str, Any]) ->
     for nid in graph.node_order:
         node = graph.nodes[nid]
         q_local = rain * node.catchment_m2 * runoff / 3600.0
-        aryk = q_local + aryk_in[nid] + inlet * surf_in[nid]
+        inlet_v = inlet if node.inlet_fraction is None else node.inlet_fraction
+        aryk = q_local + aryk_in[nid] + inlet_v * surf_in[nid]
         caps = [(eid, graph.aryks[eid].base_capacity_lps * (1.0 - k_eff[eid])) for eid in graph.out_edges[nid]]
         outlet_cap = node.outlet_capacity_lps if node.is_outlet else 0.0
         cap = sum(c for _, c in caps) + outlet_cap
@@ -191,7 +210,7 @@ def simulate(graph: Graph, params: Mapping[str, Any], inp: Mapping[str, Any]) ->
             edges_out[eid] = {"flow_lps": flow, "capacity_lps": c, "load": 0.0, "k_clog": k_eff[eid]}
         to_collector = carried * outlet_cap / cap if (node.is_outlet and cap > 0) else 0.0
         spill = aryk - carried
-        surf_out = spill + (1.0 - inlet) * surf_in[nid]
+        surf_out = spill + (1.0 - inlet_v) * surf_in[nid]
         ponded = 0.0
         if node.surface_to is not None:
             surf_in[node.surface_to] += surf_out
@@ -356,6 +375,48 @@ def recommend(
             item["gap_nodes"] = [g[1] for g in gaps]
         out.append(item)
     return out
+
+
+DRAIN_KINDS = ("river", "collector", "boundary")
+
+
+def drain_breakdown(graph: Graph, result: Mapping[str, Any]) -> dict[str, Any]:
+    """Where the runoff of a run went (architecture §18.4, §18.5). Pure; not part of the §6.3 result.
+
+    m3 over the run duration:
+      river      - to_collector of river outlets (bridges, river banks): data from OSM;
+      collector  - what assumed street drains take: to_collector of collector outlets plus the assumed
+                   share of boundary outlets (to_collector · assumed_capacity_lps / outlet_capacity_lps);
+      boundary   - the rest of to_collector of boundary outlets: aryks continuing beyond the area;
+      street     - ponded water (sinks and overloaded boundary outlets): left on the street;
+        street_sink / street_boundary split it by where it stands.
+    shares are of runoff_m3 (0 when there is no runoff). river + collector + boundary + street = runoff,
+    up to the balance error of the run.
+    """
+    duration = float(result["input"]["duration_min"])
+    sums = {k: 0.0 for k in DRAIN_KINDS}
+    street_sink = street_boundary = 0.0
+    for nid in graph.node_order:  # fixed summation order: both engines give the same floats
+        node = graph.nodes[nid]
+        res = result["nodes"][nid]
+        to_col = res["to_collector_lps"]
+        if node.outlet_kind == "boundary" and node.assumed_capacity_lps > 0:
+            assumed = to_col * node.assumed_capacity_lps / node.outlet_capacity_lps
+            sums["collector"] += assumed
+            sums["boundary"] += to_col - assumed
+        elif node.outlet_kind is not None:
+            sums[node.outlet_kind] += to_col
+        if node.is_outlet:
+            street_boundary += res["ponded_lps"]
+        else:
+            street_sink += res["ponded_lps"]
+    m3 = {k: _lps_to_m3(v, duration) for k, v in sums.items()}
+    m3["street"] = _lps_to_m3(street_sink + street_boundary, duration)
+    m3["street_sink"] = _lps_to_m3(street_sink, duration)
+    m3["street_boundary"] = _lps_to_m3(street_boundary, duration)
+    runoff = float(result["totals"]["runoff_m3"])
+    share = {k: (v / runoff if runoff > 0 else 0.0) for k, v in m3.items()}
+    return {"runoff_m3": runoff, "m3": m3, "share": share}
 
 
 def run(graph: Graph, params: Mapping[str, Any], inp: Mapping[str, Any]) -> dict[str, Any]:
