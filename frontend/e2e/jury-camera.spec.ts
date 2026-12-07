@@ -2,10 +2,11 @@ import { expect, test, type Page } from '@playwright/test';
 import { expectPonded, openMap, watchConsole, zonesCount } from './helpers';
 
 /** Zoom and centre as the user sees them: the scale bar width (px) and label. Equal frames give equal values. */
+/** Scale bar width (rounded to 0.01 px: the last easing frame may still move it by 1e-4 px) and label. */
 async function scale(page: Page): Promise<string> {
   return page.evaluate(() => {
     const el = document.querySelector<HTMLElement>('.maplibregl-ctrl-scale');
-    return el ? `${el.style.width}|${el.textContent}` : 'none';
+    return el ? `${parseFloat(el.style.width).toFixed(2)}px|${el.textContent}` : 'none';
   });
 }
 
