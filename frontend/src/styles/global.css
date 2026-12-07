@@ -1231,6 +1231,34 @@
     block-size: var(--h-cta);
     border-radius: var(--r-2);
   }
+
+
+  /* photo check entry (top bar, compact top bar, mobile "Советы" row) */
+  .photo-open {
+    min-block-size: var(--h-control);
+    padding-inline: var(--s-3);
+  }
+  .btn-icon--bar {
+    border-color: var(--line-control);
+    background: var(--bg-2);
+    box-shadow: none;
+  }
+  .btn-icon--bar[aria-expanded='true'],
+  .photo-open[aria-expanded='true'] {
+    border-color: var(--water);
+    color: var(--water);
+  }
+  .photo-open--row {
+    justify-content: flex-start;
+    inline-size: 100%;
+    min-block-size: var(--h-touch);
+    font-weight: var(--fw-medium);
+  }
+  .btn-icon:disabled,
+  .photo-open:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
 }
 
 /* -------------------------------------------------------------------- layout */
@@ -1450,6 +1478,48 @@
     overflow: auto;
     overscroll-behavior: contain;
     border-radius: var(--r-3);
+  }
+  /* photo check: the right column, like the segment card (one of the two at a time) */
+  .photo-anchor {
+    position: absolute;
+    inset-block-start: calc(var(--topbar-h) + var(--s-3));
+    inset-inline-end: var(--s-3);
+    z-index: var(--z-panel);
+    display: flex;
+    inline-size: var(--card-w);
+    max-block-size: calc(100% - var(--topbar-h) - 3 * var(--s-3) - var(--fab-h) - var(--s-3));
+  }
+  /* phones: over the map and the sheet, under the top bar; folds away while a point is picked */
+  .photo-anchor.is-mobile {
+    inset: var(--topbar-h) 0 0;
+    z-index: var(--z-caption);
+    inline-size: auto;
+    max-block-size: none;
+  }
+  .pick-hint {
+    position: absolute;
+    inset-block-start: calc(var(--topbar-h) + var(--s-3));
+    /* clear of the zoom buttons on the right */
+    inset-inline: var(--s-3) calc(var(--h-touch) + 2 * var(--s-3));
+    z-index: var(--z-caption);
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    padding: var(--s-2) var(--s-2) var(--s-2) var(--s-3);
+    border: 1px solid var(--water);
+    border-radius: var(--r-2);
+    background: var(--bg-1);
+    box-shadow: var(--shadow-panel);
+    font-size: var(--fs-ui);
+    font-weight: var(--fw-medium);
+    animation: toast-in var(--t-base) var(--ease-out);
+  }
+  .pick-hint > span {
+    flex: 1;
+  }
+  .pick-hint > svg {
+    flex: none;
+    color: var(--water);
   }
   .legend-anchor {
     position: absolute;
@@ -1934,6 +2004,64 @@
   .marker-rec:hover .marker-rec__shape {
     transform: scale(1.12);
   }
+  /* photo check: picking a point, and the photo marker */
+  .map-root.is-picking .maplibregl-canvas {
+    cursor: crosshair;
+  }
+  .map-root.is-picking .map-marker {
+    pointer-events: none;
+  }
+  .marker-photo {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    pointer-events: none;
+    animation: drop-in 400ms var(--ease-back) both;
+    transform-origin: 50% 100%;
+  }
+  /* a pin: light (not a status colour), the camera of the button, a stem down to the point */
+  .marker-photo__pin {
+    display: grid;
+    place-items: center;
+    inline-size: 30px;
+    block-size: 30px;
+    border: 2px solid var(--bg-0);
+    border-radius: 50%;
+    background: var(--text-1);
+    color: var(--ink);
+    box-shadow: var(--shadow-panel);
+  }
+  .marker-photo::after {
+    content: '';
+    inline-size: 2px;
+    block-size: 10px;
+    background: var(--text-1);
+  }
+  .marker-photo.is-draft .marker-photo__pin {
+    border-style: dashed;
+    border-color: var(--text-1);
+    background: var(--bg-1);
+    color: var(--text-1);
+  }
+  /* under the point, out of the flow: the marker's bottom edge stays the photo point */
+  .marker-photo__caption {
+    position: absolute;
+    inset-block-start: calc(100% + var(--s-1));
+    inset-inline-start: 50%;
+    inline-size: max-content;
+    max-inline-size: 220px;
+    transform: translateX(-50%);
+    padding: var(--s-1) var(--s-2);
+    border: 1px solid var(--line-control);
+    border-radius: var(--r-1);
+    background: var(--bg-1);
+    color: var(--text-1);
+    font-size: var(--fs-micro);
+    font-weight: var(--fw-medium);
+    line-height: 1.3;
+    text-align: center;
+  }
 }
 
 /* MapLibre control overrides: unlayered and scoped, because maplibre-gl.css is unlayered too. */
@@ -2046,6 +2174,10 @@
   .caption,
   .tile__delta,
   .skeleton {
+    animation: none;
+  }
+  .marker-photo,
+  .pick-hint {
     animation: none;
   }
   /* static: half of the aryk is wet */

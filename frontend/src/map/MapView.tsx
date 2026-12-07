@@ -12,7 +12,7 @@ import {
 import type { FeatureCollection, LineString } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './setupMaplibre';
-import { Construction, Droplets, Leaf, Minus, OctagonX, Plus, BrushCleaning } from 'lucide-react';
+import { Camera, Construction, Droplets, Leaf, Minus, OctagonX, Plus, BrushCleaning } from 'lucide-react';
 import type { Dataset } from '../data/types';
 import type { LonLat, RunResult } from '../engine/types';
 import { useI18n } from '../i18n/i18n';
@@ -117,6 +117,17 @@ interface MapViewProps {
   onReady?: () => void;
   /** Attribution folded to its (i) button: phones, narrow desktops, or an open segment card. */
   compactAttribution: boolean;
+  /** Point-picking mode (photo check): a click reports its point instead of selecting an aryk. */
+  onPickPoint?: ((at: LonLat) => void) | null;
+  /** Marker of the checked photo. */
+  photoPin?: PhotoPin | null;
+}
+
+export interface PhotoPin {
+  at: LonLat;
+  kind: 'draft' | 'pilot' | 'city';
+  /** Shown next to the marker (outside the pilot area). */
+  caption: string | null;
 }
 
 /** OSM (+ elevation source) attribution from the graph's meta; the optional raster brings its own. */
@@ -143,6 +154,8 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     onSelectZone,
     onReady,
     compactAttribution,
+    onPickPoint = null,
+    photoPin = null,
   } = props;
   const { t, lang } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -160,8 +173,8 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
   tRef.current = t;
   /** Camera request made before the first frame (a list row, a scenario chip): the latest one runs on load. */
   const pendingCamera = useRef<((instance: MapLibreMap) => void) | null>(null);
-  const handlers = useRef({ onSelectEdge, onSelectZone, onReady, interactive });
-  handlers.current = { onSelectEdge, onSelectZone, onReady, interactive };
+  const handlers = useRef({ onSelectEdge, onSelectZone, onReady, interactive, onPickPoint });
+  handlers.current = { onSelectEdge, onSelectZone, onReady, interactive, onPickPoint };
   const [basemap, setBasemap] = useState<BasemapState>('local');
 
   const { graph, bbox, background, buildings } = dataset;
@@ -230,10 +243,15 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
       const id = e.features?.[0]?.properties?.id;
       return typeof id === 'string' ? id : null;
     };
-    instance.on('mousemove', LAYER.hit, (e: MapLayerMouseEvent) => handlers.current.interactive && setHover(featureId(e)));
+    instance.on('mousemove', LAYER.hit, (e: MapLayerMouseEvent) => handlers.current.interactive && !handlers.current.onPickPoint && setHover(featureId(e)));
     instance.on('mouseleave', LAYER.hit, () => setHover(null));
     instance.on('click', (e: MapMouseEvent) => {
       if (!handlers.current.interactive) return;
+      const pick = handlers.current.onPickPoint;
+      if (pick) {
+        pick([e.lngLat.lng, e.lngLat.lat]);
+        return;
+      }
       const hit = instance.queryRenderedFeatures(e.point, { layers: [LAYER.hit] })[0];
       const id = hit?.properties?.id;
       handlers.current.onSelectEdge(typeof id === 'string' ? id : null);
@@ -427,7 +445,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
   const streetName = (id: string) => arykStreet(graph, id, lang);
 
   return (
-    <div className="map-root" data-testid="map" data-ready={map ? 'true' : 'false'} data-basemap={basemap}>
+    <div className={`map-root ${onPickPoint ? 'is-picking' : ''}`} data-testid="map" data-ready={map ? 'true' : 'false'} data-basemap={basemap}>
       <div ref={containerRef} className="map-canvas" role="application" aria-label={t('map.aria')} />
       {map && (
         <>
@@ -493,6 +511,20 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
               </HtmlMarker>
             );
           })}
+          {photoPin && (
+            <HtmlMarker key={`photo-${photoPin.kind}`} map={map} lngLat={photoPin.at} anchor="bottom">
+              <div className={`marker-photo is-${photoPin.kind}`} role="img" aria-label={photoPin.caption ? `${t('photo.marker')}. ${photoPin.caption}` : t('photo.marker')} data-testid="photo-marker" data-kind={photoPin.kind}>
+                <span className="marker-photo__pin" aria-hidden="true">
+                  <Camera size={16} strokeWidth={2} />
+                </span>
+                {photoPin.caption && (
+                  <span className="marker-photo__caption" aria-hidden="true">
+                    {photoPin.caption}
+                  </span>
+                )}
+              </div>
+            </HtmlMarker>
+          )}
         </>
       )}
       <div className="map-controls">

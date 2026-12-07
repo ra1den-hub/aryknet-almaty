@@ -1,16 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { Layers, TriangleAlert, X } from 'lucide-react';
+import { Layers, MapPin, TriangleAlert, X } from 'lucide-react';
 import type { PaddingOptions } from 'maplibre-gl';
 import { loadDataset } from '../data/dataset';
 import type { Dataset } from '../data/types';
 import { run } from '../engine/graphEngine';
-import type { Recommendation, Zone } from '../engine/types';
+import type { LonLat, Recommendation, Zone } from '../engine/types';
 import { useI18n } from '../i18n/i18n';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useElementHeight } from '../hooks/useElementHeight';
 import { useIsMobile, useIsTablet, useMediaQuery, useReducedMotion } from '../hooks/useMediaQuery';
 import { fmtNum } from '../lib/format';
-import type { MapHandle } from '../map/MapView';
+import type { MapHandle, PhotoPin } from '../map/MapView';
 import { initialSimState, simReducer, toSimInput } from '../state/simState';
 import { clogStory, storyPoints } from '../state/clogStory';
 import { useJuryScenario } from '../state/useJuryScenario';
@@ -24,13 +24,19 @@ import { RainPanel } from '../components/RainPanel';
 import { ScenarioChips } from '../components/ScenarioChips';
 import { ResultTabs, recTarget, type ResultTab } from '../components/ResultTabs';
 import { SegmentCard } from '../components/SegmentCard';
-import { ChatStub, PhotoStubRow } from '../components/StageTwoStubs';
+import { ChatStub } from '../components/StageTwoStubs';
+import { PhotoButton } from '../components/PhotoButton';
 import { TopBar } from '../components/TopBar';
 import { TotalsPanel } from '../components/TotalsPanel';
 import { useToast } from '../components/Toasts';
+import { arykStreet } from '../lib/labels';
+import type { PhotoPinState } from '../photo/PhotoPanel';
+import { photoFrame } from '../photo/place';
 
 // MapLibre (1.1 MB) is its own chunk: the panels work while it is still on the way (see map/preload.ts).
 const MapView = lazy(() => import('../map/MapView').then((m) => ({ default: m.MapView })));
+// The photo check is its own chunk, loaded on the first open (or on hover of its button).
+const PhotoPanel = lazy(() => import('../photo/PhotoPanel'));
 
 type LoadState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; dataset: Dataset };
 
@@ -82,6 +88,11 @@ const CAPTION_RESERVE = 88;
 /** Largest zone circle radius (64 px) plus the volume chip above it, minus the top bar gap. */
 const ZONE_MARKER_ROOM = 64;
 const DEBOUNCE_MS = 120;
+const PHOTO_PANEL_ID = 'photo-panel';
+/** Camera zoom on a point from the map or geolocation: street level, the aryks are visible. */
+const PHOTO_POINT_ZOOM = 16;
+/** A photo outside the pilot area: the city around it. */
+const PHOTO_CITY_ZOOM = 14;
 /** If the map cannot draw (no WebGL), stop waiting for it after this long: the loader goes away. */
 const BOOT_MAX_MS = 8000;
 
@@ -125,6 +136,20 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
   const captionHeight = useElementHeight(captionAnchor);
   const simRef = useRef(sim);
   simRef.current = sim;
+
+  // --- photo check (lazy panel; the page owns the point, the map and the simulation) ---------
+  const [photoOpen, setPhotoOpen] = useState(false);
+  /** Mounted but folded away (mobile while picking or after "apply", or the segment card took its place). */
+  const [photoHidden, setPhotoHidden] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [photoPoint, setPhotoPoint] = useState<LonLat | null>(null);
+  const [photoPinState, setPhotoPinState] = useState<PhotoPinState>({ kind: 'draft', caption: null });
+  const photoButtonRef = useRef<HTMLButtonElement>(null);
+  const photoVisible = photoOpen && !photoHidden;
+  const photoPin = useMemo<PhotoPin | null>(
+    () => (photoOpen && photoPoint ? { at: photoPoint, ...photoPinState } : null),
+    [photoOpen, photoPoint, photoPinState],
+  );
   const juryPaddingRef = useRef<PaddingOptions>({ top: 0, bottom: 0, left: 0, right: 0 });
 
   const jury = useJuryScenario(dataset, dispatch, mapRef, {
@@ -134,7 +159,11 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
     },
     setShowRecs: setRecsVisible,
     setHighlight,
-    onStart: () => setSnap('peek'),
+    onStart: () => {
+      setSnap('peek');
+      setPhotoOpen(false);
+      setPicking(false);
+    },
     cameraPadding: () => juryPaddingRef.current,
     snapshot: () => {
       const { rain, duration, clog, scenarioId } = simRef.current;
@@ -159,7 +188,9 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
     return rec.action === 'clean' ? rec.clean_edges.map((c) => c.edge_id) : rec.overloaded_edges.map((o) => o.edge_id);
   }, [activeZone, result]);
 
-  const cardOpen = !mobile && Boolean(selectedAryk);
+  const cardOpen = !mobile && Boolean(selectedAryk) && !photoVisible;
+  /** The right column holds the segment card or the photo panel (same width). */
+  const rightOpen = !mobile && (cardOpen || photoVisible);
   const viewportH = typeof window === 'undefined' ? 800 : window.innerHeight;
   /** Start frame: panels and the (collapsed or open) legend, no card, no caption. */
   const homePadding = useMemo<PaddingOptions>(() => {
@@ -172,8 +203,8 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
   const padding = useMemo<PaddingOptions>(() => {
     if (mobile) return { ...homePadding, bottom: snapHeight(snap === 'full' ? 'half' : snap, viewportH) + GAP };
     const card = tablet ? CARD.tablet : CARD.desktop;
-    return { ...homePadding, right: cardOpen ? card + 2 * GAP : GAP };
-  }, [mobile, tablet, cardOpen, snap, viewportH, homePadding]);
+    return { ...homePadding, right: rightOpen ? card + 2 * GAP : GAP };
+  }, [mobile, tablet, rightOpen, snap, viewportH, homePadding]);
   // Jury steps frame the scene above the caption (its bottom edge is the CSS --caption-bottom).
   const captionBottom = mobile ? snapHeight('peek', viewportH) + GAP : Math.max(CAPTION_BOTTOM_MIN, legendHeight + 2 * GAP);
   juryPaddingRef.current = {
@@ -188,6 +219,8 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
     (id: string | null) => {
       dispatch({ type: 'select', selection: id ? { type: 'edge', id } : null });
       setHighlight(null);
+      // the card takes the right column; the photo panel keeps its state and comes back from the top bar
+      if (id) setPhotoHidden(true);
       if (id && mobile) {
         setMobileTab('segment');
         setSnap('half');
@@ -195,6 +228,76 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
     },
     [mobile],
   );
+
+  // --- photo check -------------------------------------------------------------------------
+  const togglePhoto = useCallback(() => {
+    if (!photoOpen || photoHidden) {
+      setPhotoOpen(true);
+      setPhotoHidden(false);
+      setPicking(false);
+    } else {
+      setPhotoHidden(true);
+    }
+  }, [photoOpen, photoHidden]);
+
+  const closePhoto = useCallback(() => {
+    setPhotoOpen(false);
+    setPhotoHidden(false);
+    setPicking(false);
+    setPhotoPoint(null);
+    photoButtonRef.current?.focus();
+  }, []);
+
+  const startPicking = useCallback(() => {
+    setPicking(true);
+    // phones: the panel covers the map; it folds away until the point is set
+    if (mobile) {
+      setPhotoHidden(true);
+      setSnap('peek');
+    }
+  }, [mobile]);
+
+  const cancelPicking = useCallback(() => {
+    setPicking(false);
+    setPhotoHidden(false);
+  }, []);
+
+  const setPointFromUser = useCallback((at: LonLat | null) => {
+    setPhotoPoint(at);
+    if (at) mapRef.current?.flyTo(at, { zoom: PHOTO_POINT_ZOOM });
+  }, []);
+
+  const onPickPoint = useCallback((at: LonLat) => {
+    setPhotoPoint(at);
+    setPicking(false);
+    setPhotoHidden(false);
+  }, []);
+
+  const onPhotoPin = useCallback((pin: PhotoPinState) => setPhotoPinState(pin), []);
+
+  const applyPhotoClog = useCallback(
+    (edgeId: string, k: number, at: LonLat) => {
+      dispatch({ type: 'setClog', edgeId, value: k });
+      dispatch({ type: 'select', selection: null });
+      setHighlight(null);
+      if (mobile) {
+        setPhotoHidden(true);
+        setSnap('peek');
+        toast(t('photo.applied.toast', { pct: fmtNum(k * 100), street: arykStreet(graph, edgeId, lang) }));
+      }
+      // the "clog → zone" frame of the scenario chips (clogStory), plus the photo point
+      const points = photoFrame(dataset, simRef.current, edgeId, k, at);
+      mapRef.current?.fitPoints(points, mobile ? { padding: homePadding } : {});
+    },
+    [mobile, toast, t, graph, lang, dataset, homePadding],
+  );
+
+  const undoPhotoClog = useCallback((edgeId: string) => dispatch({ type: 'resetClog', edgeId }), []);
+
+  // a photo outside the pilot area: show it on the city map
+  useEffect(() => {
+    if (photoPin?.kind === 'city') mapRef.current?.flyTo(photoPin.at, { zoom: PHOTO_CITY_ZOOM });
+  }, [photoPin?.kind, photoPin?.at]);
 
   const selectZone = useCallback(
     (zone: Pick<Zone, 'node_id' | 'lon' | 'lat'>) => {
@@ -257,6 +360,10 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || isTypingTarget(e.target)) return;
+      if (picking && e.key === 'Escape') {
+        cancelPicking();
+        return;
+      }
       if (jury.running) {
         if (e.key === ' ') {
           e.preventDefault();
@@ -280,7 +387,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [jury, startJury, sim.selection]);
+  }, [jury, startJury, sim.selection, picking, cancelPicking]);
 
   const locked = jury.running;
   const clogOf = (id: string) => sim.clog[id] ?? graph.arykById.get(id)?.k_clog ?? 0;
@@ -357,11 +464,46 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
         onSelectEdge={selectEdge}
         onSelectZone={onZoneMarker}
         onReady={onMapReady}
-        compactAttribution={mobile || cardOpen || narrowDesktop}
+        compactAttribution={mobile || rightOpen || narrowDesktop}
+        onPickPoint={picking ? onPickPoint : null}
+        photoPin={photoPin}
       />
     </Suspense>
   );
   const loader = <MapLoader done={mapReady} />;
+
+  const topBarPhoto = { expanded: photoVisible, controls: PHOTO_PANEL_ID, onClick: togglePhoto, buttonRef: photoButtonRef };
+  const photoPanel = photoOpen ? (
+    <div className={`photo-anchor ${mobile ? 'is-mobile' : ''}`} hidden={photoHidden}>
+      <Suspense fallback={null}>
+        <PhotoPanel
+          id={PHOTO_PANEL_ID}
+          dataset={dataset}
+          clog={sim.clog}
+          point={photoPoint}
+          picking={picking}
+          mobile={mobile}
+          onPickStart={startPicking}
+          onPickCancel={cancelPicking}
+          onPoint={setPointFromUser}
+          onPin={onPhotoPin}
+          onApply={applyPhotoClog}
+          onUndo={undoPhotoClog}
+          onClose={closePhoto}
+        />
+      </Suspense>
+    </div>
+  ) : null;
+  const pickHint =
+    picking && mobile ? (
+      <div className="pick-hint" role="status" data-testid="photo-pick-hint">
+        <MapPin size={16} strokeWidth={1.75} aria-hidden="true" />
+        <span>{t('photo.place.pickingMobile')}</span>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={cancelPicking}>
+          {t('photo.place.cancel')}
+        </button>
+      </div>
+    ) : null;
 
   const caption = jury.running ? (
     <JuryCaption step={jury.step} total={jury.total} text={jury.caption} paused={jury.paused} onPause={jury.togglePause} onNext={jury.next} onExit={jury.stop} />
@@ -376,7 +518,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
     ];
     return (
       <div className={`map-page is-mobile ${locked ? 'is-locked' : ''}`} style={sheetPeekStyle}>
-        <TopBar mock={dataset.isMock} compact />
+        <TopBar mock={dataset.isMock} compact photo={topBarPhoto} />
         <main className="map-main">
         <div className="legend-popover-anchor" style={{ bottom: snapHeight(snap === 'full' ? 'half' : snap, viewportH) + GAP }}>
           <button type="button" className="btn btn-secondary btn-sm" aria-expanded={legendOpen} onClick={() => setLegendOpen((v) => !v)} data-testid="legend-button">
@@ -442,7 +584,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
               <div className="stack-20">
                 <ResultTabs {...tabsProps} only="recs" />
                 <div className="stub-rows">
-                  <PhotoStubRow />
+                  <PhotoButton variant="row" expanded={photoVisible} controls={PHOTO_PANEL_ID} onClick={togglePhoto} />
                   <ChatStub variant="row" />
                 </div>
               </div>
@@ -450,6 +592,8 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
             {mobileTab === 'segment' && (segmentCard ?? <p className="sheet-empty">{t('card.empty')}</p>)}
           </div>
         </BottomSheet>
+        {pickHint}
+        {photoPanel}
         {loader}
         {map}
         </main>
@@ -459,10 +603,10 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
 
   return (
     <div
-      className={`map-page ${tablet ? 'is-tablet' : ''} ${locked ? 'is-locked' : ''} ${cardOpen ? 'has-card' : ''}`}
+      className={`map-page ${tablet ? 'is-tablet' : ''} ${locked ? 'is-locked' : ''} ${rightOpen ? 'has-card' : ''}`}
       style={{ ['--caption-bottom' as string]: `${captionBottom}px` }}
     >
-      <TopBar mock={dataset.isMock} compact={tablet} />
+      <TopBar mock={dataset.isMock} compact={tablet} photo={topBarPhoto} />
       <main className="map-main">
       <aside className="panel" aria-label={t('panel.aria')}>
         {rainPanel}
@@ -471,7 +615,8 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
         {totals}
         <ResultTabs {...tabsProps} />
       </aside>
-      {segmentCard && <div className="card-anchor">{segmentCard}</div>}
+      {segmentCard && cardOpen && <div className="card-anchor">{segmentCard}</div>}
+      {photoPanel}
       <div className="legend-anchor" ref={setLegendAnchor}>
         <Legend defaultOpen={false} />
       </div>

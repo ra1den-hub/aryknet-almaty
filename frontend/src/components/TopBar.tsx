@@ -1,15 +1,25 @@
+import type { Ref } from 'react';
 import { FlaskConical } from 'lucide-react';
 import { useI18n } from '../i18n/i18n';
 import { Link } from '../lib/router';
 import { LangSwitch } from './LangSwitch';
-import { PhotoStub } from './StageTwoStubs';
+import { PhotoButton } from './PhotoButton';
+
+export interface TopBarPhoto {
+  expanded: boolean;
+  controls: string;
+  onClick: () => void;
+  buttonRef?: Ref<HTMLButtonElement>;
+}
 
 interface TopBarProps {
   mock: boolean;
   compact: boolean;
+  /** The photo check entry; absent while the page loads (the button is shown inactive). */
+  photo?: TopBarPhoto;
 }
 
-export function TopBar({ mock, compact }: TopBarProps) {
+export function TopBar({ mock, compact, photo }: TopBarProps) {
   const { t } = useI18n();
   return (
     <header className="topbar">
@@ -26,7 +36,13 @@ export function TopBar({ mock, compact }: TopBarProps) {
           {compact && <span className="visually-hidden">{t('map.mock')}</span>}
         </span>
       )}
-      {!compact && <PhotoStub />}
+      <PhotoButton
+        variant={compact ? 'icon' : 'bar'}
+        expanded={photo?.expanded ?? false}
+        controls={photo?.controls}
+        onClick={photo?.onClick}
+        buttonRef={photo?.buttonRef}
+      />
       <LangSwitch />
     </header>
   );
