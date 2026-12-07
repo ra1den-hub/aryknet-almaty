@@ -1,21 +1,15 @@
 /**
  * Loads everything the map page needs from `data/` (Vite alias `@data`, architecture §4/§8).
- * Files produced later by Miku's pipeline are discovered with `import.meta.glob`, so the build
- * keeps working before they exist; until then a temporary dev grid from `src/dev/` is used.
+ * The raw files come from `sources.ts` (shared with the preloader); until Miku's graph exists
+ * a temporary dev grid from `src/dev/` is used.
  */
 import paramsJson from '@data/model_params.json';
 import areasJson from '@data/areas.json';
 import { indexGraph } from '../engine/graph';
 import { simulate } from '../engine/graphEngine';
 import type { EngineGraph, ModelParams, RuntimeParams } from '../engine/types';
+import { loadSources } from './sources';
 import type { BackgroundCollection, BBox, BuildingCollection, Dataset, Scenario } from './types';
-
-const graphFiles = import.meta.glob<unknown>('@data/aryk_graph.geojson', { import: 'default' });
-const streetsFiles = import.meta.glob<unknown>('@data/streets.geojson', { import: 'default' });
-const scenarioFiles = import.meta.glob<unknown>('@data/scenarios.json', { import: 'default' });
-const buildingFiles = import.meta.glob<unknown>('@data/buildings.geojson', { import: 'default' });
-
-const firstLoader = (files: Record<string, () => Promise<unknown>>) => Object.values(files)[0];
 
 function isScenarioList(v: unknown): v is Scenario[] {
   return (
@@ -88,9 +82,9 @@ export function fallbackScenarios(graph: EngineGraph, params: RuntimeParams): Sc
 
 export async function loadDataset(): Promise<Dataset> {
   const params = (paramsJson as ModelParams).runtime;
-  const loadGraph = firstLoader(graphFiles);
+  const raw = await loadSources();
 
-  if (!loadGraph) {
+  if (raw.graph === null) {
     const mock = await import('../dev/mockPilot');
     const graph = indexGraph(mock.buildMockGraph());
     const clogNode = graph.nodes.find((n) => n.label === mock.MOCK_CLOG_NODE_LABEL);
@@ -106,22 +100,13 @@ export async function loadDataset(): Promise<Dataset> {
     };
   }
 
-  const loadStreets = firstLoader(streetsFiles);
-  const loadScenarios = firstLoader(scenarioFiles);
-  const loadBuildings = firstLoader(buildingFiles);
-  const [graphRaw, streetsRaw, scenariosRaw, buildingsRaw] = await Promise.all([
-    loadGraph(),
-    loadStreets ? loadStreets() : Promise.resolve(undefined),
-    loadScenarios ? loadScenarios() : Promise.resolve(undefined),
-    loadBuildings ? loadBuildings() : Promise.resolve(undefined),
-  ]);
-  const graph = indexGraph(graphRaw);
-  const scenarios = isScenarioList(scenariosRaw) ? scenariosRaw : fallbackScenarios(graph, params);
+  const graph = indexGraph(raw.graph);
+  const scenarios = isScenarioList(raw.scenarios) ? raw.scenarios : fallbackScenarios(graph, params);
   return {
     graph,
     params,
-    background: isBackground(streetsRaw) ? streetsRaw : backgroundFromGraph({ graph }),
-    buildings: isBuildings(buildingsRaw) ? buildingsRaw : null,
+    background: isBackground(raw.streets) ? raw.streets : backgroundFromGraph({ graph }),
+    buildings: isBuildings(raw.buildings) ? raw.buildings : null,
     scenarios,
     bbox: Array.isArray(graph.meta.bbox) && graph.meta.bbox.length === 4 ? graph.meta.bbox : defaultBbox(),
     isMock: false,

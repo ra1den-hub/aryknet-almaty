@@ -3,6 +3,7 @@ import { useI18n } from '../i18n/i18n';
 import { Link } from '../lib/router';
 import { HeroCanvas } from '../components/HeroCanvas';
 import { LangSwitch } from '../components/LangSwitch';
+import { preloadMap } from '../map/preload';
 
 export default function HeroPage() {
   const { t } = useI18n();
@@ -27,7 +28,15 @@ export default function HeroPage() {
           </h1>
           <p className="hero__problem">{t('hero.problem')}</p>
           <div className="hero__actions">
-            <Link to="/map" className="btn btn-primary btn-lg" data-testid="open-map">
+            {/* hover, focus or touch = intent to open the map: start loading it before the click */}
+            <Link
+              to="/map"
+              className="btn btn-primary btn-lg"
+              data-testid="open-map"
+              onPointerEnter={preloadMap}
+              onFocus={preloadMap}
+              onTouchStart={preloadMap}
+            >
               {t('hero.cta')}
               <ArrowRight size={20} strokeWidth={1.75} aria-hidden="true" />
             </Link>
