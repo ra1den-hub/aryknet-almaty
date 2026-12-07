@@ -234,7 +234,7 @@ def test_mpo_is_accepted_as_jpeg_and_frame_0_is_used():
     assert out.source_format == "JPEG"
     assert b"MPF\x00" not in out.jpeg
     with Image.open(io.BytesIO(out.jpeg)) as img:
-        r, g, b = img.getpixel((200, 150))
+        r, _g, b = img.getpixel((200, 150))
         assert r > 150 and b < 80  # frame 0 (red), not the blue second frame
 
 

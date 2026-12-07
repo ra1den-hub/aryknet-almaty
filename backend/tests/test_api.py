@@ -194,7 +194,7 @@ def _run_with_cors_env(value: str) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if "ANTHROPIC_API_KEY" not in k}
     env["ARYKNET_CORS_ORIGINS"] = value
     return subprocess.run([sys.executable, "-c", _CORS_ENV_PROBE, str(Path(__file__).resolve().parents[1])],
-                          capture_output=True, text=True, timeout=60, env=env)
+                          capture_output=True, text=True, timeout=60, env=env, check=False)
 
 
 def test_cors_origins_from_env_drive_cors_and_the_photo_origin_check():
