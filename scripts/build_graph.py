@@ -234,6 +234,15 @@ def short_river(name: str) -> str:
     return name
 
 
+def river_name_kk(tags: dict[str, str]) -> str | None:
+    """Kazakh river name from OSM only: `name:kk`, else `name` when it is not the Russian one; never translated."""
+    kk = tags.get("name:kk")
+    if kk:
+        return kk
+    name = tags.get("name")
+    return name if name and name != tags.get("name:ru") else None
+
+
 def name_key(name: str) -> str:
     return short_ru(name).lower().replace("ё", "е").strip()
 
@@ -1324,6 +1333,7 @@ class Builder:
             elif ww in RIVER_WATERWAYS:
                 props = {"kind": "river", "id": f"w{way.id}", "waterway": ww,
                          "name": way.tags.get("name:ru") or way.tags.get("name"),
+                         "name_kk": river_name_kk(way.tags),
                          "tunnel": "tunnel" in way.tags and way.tags["tunnel"] != "no"}
             else:
                 continue
