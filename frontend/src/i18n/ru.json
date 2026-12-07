@@ -119,7 +119,7 @@
   "card.title": "{street}, сегмент {id}",
   "card.close": "Закрыть карточку сегмента",
   "card.source.osm": "OSM",
-  "card.source.generated": "Предположение",
+  "card.source.generated": "Допущение",
   "card.width": "лоток: {width}",
   "card.load": "Загрузка",
   "card.status.normal": "Норма",

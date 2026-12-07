@@ -23,8 +23,8 @@ describe('area registry (architecture §18.3, §18.5)', () => {
   });
 
   it('names areas title_short_* ?? title_*; the top bar keeps "Центр Алматы" for the pilot', () => {
-    expect(areaTitle('pilot', 'ru')).toBe('Пилот (центр)');
-    expect(areaTitle('pilot', 'kk')).toBe('Пилот (орталық)');
+    expect(areaTitle('pilot', 'ru')).toBe('Центр Алматы (пилот)');
+    expect(areaTitle('pilot', 'kk')).toBe('Алматы орталығы (пилот)');
     expect(areaTitle('almaly', 'ru')).toBe('Алмалинский район');
     expect(areaTitle('almaly', 'kk')).toBe('Алмалы ауданы');
     expect(areaTitle('pilot', 'ru', 'topbar')).toBe('Центр Алматы');
