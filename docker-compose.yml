@@ -23,6 +23,12 @@ services:
       retries: 5
       start_period: 5s
     restart: unless-stopped
+    # Memory budget: ~0.2 GB interpreter + libraries, plus 2 concurrent photo decodes (semaphore in the
+    # backend) at the peak after Miku's reduction. 1g fits while one decode peaks at <= ~0.4 GB; the
+    # unreduced 40 MP WebP peak (~1 GB, Reze's measurement) would be OOM-killed here: re-measure before
+    # changing the decode limits. memswap = mem: no swap, so the kernel kills the container instead of thrashing.
+    mem_limit: 1g
+    memswap_limit: 1g
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
