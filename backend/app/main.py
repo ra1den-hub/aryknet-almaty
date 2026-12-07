@@ -37,6 +37,7 @@ from .paths import (
 )
 from .photo import build_response
 from .photo_image import MAX_PHOTO_BYTES, UnsupportedImage, validate_and_sanitize
+from .privacy import PrivacyUnavailable
 from .photo_limits import PhotoLimiter, _count_from_env
 from .photo_rules import ArykIndex, locate_in_areas
 from .schemas import (
@@ -454,6 +455,9 @@ async def analyze_photo(
             sanitized = await run_in_threadpool(validate_and_sanitize, raw)
         except UnsupportedImage:
             return _detail(415, "unsupported_image")
+        except PrivacyUnavailable:
+            _photo_log.error("photo refused: face/plate detector unavailable")
+            return _detail(503, "photo_privacy_unavailable")
         finally:
             del raw
         if not photo_limiter.take_daily(ip):
@@ -466,7 +470,8 @@ async def analyze_photo(
         photo_limiter.leave()
 
     location = state().locate(*coords) if coords else None
-    return build_response(ai, location)
+    return build_response(ai, location, faces_blurred=sanitized.faces_blurred,
+                          plates_blurred=sanitized.plates_blurred)
 
 
 # ------------------------------------------------------------------ POST /chat (stage 2)

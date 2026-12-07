@@ -33,6 +33,7 @@ const answer = (over: Record<string, unknown> = {}) => ({
   confidence: 'medium',
   explanation: 'Лоток забит листвой и мусором.',
   location: { area: 'pilot', in_area: true, in_pilot: true, edge_id: EDGE, street: 'Назарбаева', distance_m: 4.2 },
+  privacy: { faces_blurred: 0, plates_blurred: 0 },
   model: 'claude-opus-5-5',
   source: 'ai',
   ...over,
@@ -143,7 +144,7 @@ test.describe('no server (build without VITE_API_URL, like the static Netlify si
     await page.getByTestId('photo-open').click();
     await expect(page.getByTestId('photo-file')).toBeAttached();
     await expect(page.getByTestId('photo-privacy')).toBeVisible();
-    await expect(page.getByTestId('photo-privacy')).toContainText('Не снимайте лица');
+    await expect(page.getByTestId('photo-privacy')).toContainText('размываются на сервере');
     await expect(page.getByTestId('photo-no-server')).toBeVisible();
   });
 
@@ -347,6 +348,7 @@ test.describe('with a backend (VITE_API_URL set, API mocked)', () => {
     await expect(page.getByTestId('photo-verdict')).toHaveText('Почистить');
     await expect(page.getByTestId('photo-result')).toHaveAttribute('data-verdict', 'clean');
     await expect(page.getByTestId('photo-ai-note')).toContainText('может ошибаться');
+    await expect(page.getByTestId('photo-blurred')).toHaveCount(0); // nothing was blurred: no line
     await expect(page.getByTestId('photo-kclog')).toContainText('90');
     await expect(page.getByTestId('photo-area')).toContainText('Назарбаева');
     await page.getByTestId('photo-apply').click();
@@ -410,6 +412,13 @@ test.describe('with a backend (VITE_API_URL set, API mocked)', () => {
     await expect(page.getByTestId('photo-apply')).toHaveCount(0);
     await expect(page.getByTestId('photo-marker')).toHaveAttribute('data-kind', 'city');
     await expect(page.getByTestId('clog-marker')).toHaveCount(0);
+  });
+
+  test('blurred faces and plates are reported under the verdict', async ({ page }) => {
+    await page.route(API, json(200, answer({ privacy: { faces_blurred: 2, plates_blurred: 1 } })));
+    await openMap(page);
+    await check(page);
+    await expect(page.getByTestId('photo-blurred')).toHaveText('Скрыто до отправки ИИ: лиц — 2, номеров — 1');
   });
 
   test('AI gave no k_clog: manual estimate completes the answer', async ({ page }) => {

@@ -140,7 +140,8 @@ def test_success_contract(client, fake):
     assert body == {
         "is_aryk": True, "verdict": "clean", "verdicts": ["clean"], "classes": ["leaves", "litter"],
         "k_clog": 0.6, "culvert_narrowed": False, "confidence": "high",
-        "explanation": GOOD_AI["explanation"], "location": None, "model": "claude-opus-5-5", "source": "ai",
+        "explanation": GOOD_AI["explanation"], "location": None,
+        "privacy": {"faces_blurred": 0, "plates_blurred": 0}, "model": "claude-opus-5-5", "source": "ai",
     }
     assert r.headers["access-control-allow-origin"] == ORIGIN
     assert r.headers["cache-control"] == "no-store"

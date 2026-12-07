@@ -405,6 +405,10 @@
     font-size: var(--fs-micro);
     font-weight: var(--fw-semibold);
   }
+  .verdict__privacy {
+    color: var(--text-2);
+    font-size: var(--fs-micro);
+  }
   .verdict__model {
     margin-block-start: calc(-1 * var(--s-2));
     color: var(--text-3);

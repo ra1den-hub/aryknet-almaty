@@ -90,6 +90,11 @@ export function VerdictCard({ analysis, children }: VerdictCardProps) {
       <p className="verdict__ai" data-testid="photo-ai-note">
         {t('photo.aiNote')}
       </p>
+      {analysis.privacy && analysis.privacy.faces + analysis.privacy.plates > 0 && (
+        <p className="verdict__privacy" data-testid="photo-blurred">
+          {t('photo.blurred', { faces: analysis.privacy.faces, plates: analysis.privacy.plates })}
+        </p>
+      )}
       {analysis.model && <p className="verdict__model">{t('photo.model', { model: analysis.model })}</p>}
       {children}
     </article>

@@ -147,6 +147,11 @@ class PhotoLocation(BaseModel):
     distance_m: float | None = Field(description="distance to that aryk polyline, metres, when in_area")
 
 
+class PhotoPrivacy(BaseModel):
+    faces_blurred: int = Field(ge=0, description="faces found and blurred on the server before Claude saw the photo")
+    plates_blurred: int = Field(ge=0, description="licence plates found and blurred before Claude saw the photo")
+
+
 class PhotoAnalysisResponse(BaseModel):
     is_aryk: bool
     verdict: Literal["clean", "flooded", "repair", "ok", "not_aryk"] = Field(
@@ -160,6 +165,7 @@ class PhotoAnalysisResponse(BaseModel):
     confidence: Literal["low", "medium", "high"]
     explanation: str = Field(max_length=240, description="one or two sentences in Russian, from the model")
     location: PhotoLocation | None = Field(description="null when lat/lon were not sent")
+    privacy: PhotoPrivacy
     model: str = Field(description="model that answered (a server-side fallback model if Opus declined)")
     source: Literal["ai"]
 
