@@ -9,7 +9,7 @@ import { midpoint } from '../lib/geo';
 import { initialSimState, simReducer, toSimInput } from '../state/simState';
 import { analyzePhoto, errorFromResponse, MANUAL_FALLBACK, photoForm, resolveApiUrl, retryAfterSeconds } from './api';
 import { EXPLANATION_MAX, parseAnalysis } from './contract';
-import { checkPhotoFile, PHOTO_MAX_BYTES } from './file';
+import { checkPhotoFile, PHOTO_MAX_BYTES, uploadName } from './file';
 import { insidePilot, locatePlace, nearestAryk, photoFrame, placeFromAnalysis, SNAP_MAX_M } from './place';
 
 const params = (paramsRaw as ModelParams).runtime;
@@ -140,9 +140,32 @@ describe('analyzePhoto', () => {
     expect(init?.credentials).toBe('omit');
     const form = init?.body as FormData;
     expect(form.get('consent')).toBe('true');
-    expect(form.get('lat')).toBe('43.245123');
-    expect(form.get('lon')).toBe('76.951235');
+    expect(form.get('lat')).toBe('43.24512');
+    expect(form.get('lon')).toBe('76.95123');
     expect(form.get('photo')).toBeInstanceOf(Blob);
+  });
+
+  it('sends coordinates to 5 decimals (~1 m), not finer', () => {
+    const form = photoForm(photo, [76.951239, 43.245126]);
+    expect(form.get('lat')).toBe('43.24513');
+    expect(form.get('lon')).toBe('76.95124');
+    for (const key of ['lat', 'lon']) expect(String(form.get(key)).split('.')[1]).toHaveLength(5);
+  });
+
+  it('uploads under a neutral name by type, never the original file name', () => {
+    const cases = [
+      ['image/jpeg', 'IMG_20260514_183207.jpg', 'photo.jpg'],
+      ['image/png', 'Screenshot 2026-05-14 at 18.32.07.png', 'photo.png'],
+      ['image/webp', 'PXL_20260514_183207123.webp', 'photo.webp'],
+    ] as const;
+    for (const [type, original, sent] of cases) {
+      const file = new File([new Uint8Array([1, 2, 3])], original, { type });
+      const uploaded = photoForm(file, null).get('photo') as File;
+      expect(uploaded.name).toBe(sent);
+      expect(uploaded.type).toBe(type);
+      expect(uploaded.size).toBe(3);
+    }
+    expect(uploadName('application/octet-stream')).toBe('photo');
   });
 
   it('sends no coordinates without a point', () => {

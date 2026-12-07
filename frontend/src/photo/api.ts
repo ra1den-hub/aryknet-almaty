@@ -4,6 +4,7 @@
  */
 import type { LonLat } from '../engine/types';
 import { parseAnalysis, type PhotoAnalysis } from './contract';
+import { uploadName } from './file';
 
 const DEV_API_URL = 'http://localhost:8000';
 /** The AI usually answers within ~15 s; past this the request is given up. */
@@ -117,12 +118,16 @@ export interface AnalyzeRequest {
   fetchImpl?: typeof fetch;
 }
 
+/** 5 decimals ≈ 1 m: enough to attach a point to an aryk within 40 m, no finer (data minimisation). */
+export const COORD_SEND_DIGITS = 5;
+
 export function photoForm(photo: Blob, at: LonLat | null): FormData {
   const form = new FormData();
-  form.append('photo', photo);
+  // never the user's file name (it often holds the shot's date and time)
+  form.append('photo', photo, uploadName(photo.type));
   if (at) {
-    form.append('lat', at[1].toFixed(6));
-    form.append('lon', at[0].toFixed(6));
+    form.append('lat', at[1].toFixed(COORD_SEND_DIGITS));
+    form.append('lon', at[0].toFixed(COORD_SEND_DIGITS));
   }
   form.append('consent', 'true');
   return form;
