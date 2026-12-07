@@ -2,12 +2,20 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Segmented } from '../components/Segmented';
 import { useReducedMotion } from '../hooks/useMediaQuery';
-import { useI18n } from '../i18n/i18n';
+import { useI18n, type MessageKey } from '../i18n/i18n';
+import { fmtPct, withUnit } from '../lib/format';
 import { revealNearest } from '../lib/reveal';
 import { CLOG_PRESETS } from '../state/simState';
 
+/** Two-line cells like the rain presets (DESIGN.md §5.2): the share, then a word. */
+const PRESETS: readonly { k: number; hint: MessageKey; testId: string }[] = [
+  { k: CLOG_PRESETS[0], hint: 'photo.manual.clean', testId: 'photo-manual-0' },
+  { k: CLOG_PRESETS[1], hint: 'photo.manual.leaves', testId: 'photo-manual-50' },
+  { k: CLOG_PRESETS[2], hint: 'photo.manual.blocked', testId: 'photo-manual-90' },
+];
+
 interface ManualEstimateProps {
-  /** Why the estimate is manual (no server, AI unavailable); null when the AI gave no number. */
+  /** Why the estimate is manual (AI unavailable); null when that is said elsewhere or the AI gave no number. */
   notice: ReactNode;
   /** What the chosen clog means at the photo's place (apply button, signal, hint). */
   renderOutcome: (k: number | null) => ReactNode;
@@ -45,11 +53,20 @@ export function ManualEstimate({ notice, renderOutcome }: ManualEstimateProps) {
         labelledBy={labelId}
         value={k}
         onChange={setK}
-        options={[
-          { value: CLOG_PRESETS[0], label: t('card.clog.clean'), testId: 'photo-manual-0' },
-          { value: CLOG_PRESETS[1], label: t('card.clog.leaves'), testId: 'photo-manual-50' },
-          { value: CLOG_PRESETS[2], label: t('card.clog.blocked'), testId: 'photo-manual-90' },
-        ]}
+        options={PRESETS.map((p) => {
+          const pct = withUnit(fmtPct(p.k), t('unit.pct'));
+          return {
+            value: p.k,
+            testId: p.testId,
+            ariaLabel: `${pct}, ${t(p.hint)}`,
+            label: (
+              <span className="preset">
+                <span className="preset__num num">{pct}</span>
+                <span className="preset__hint">{t(p.hint)}</span>
+              </span>
+            ),
+          };
+        })}
       />
       <div ref={outcomeRef} className="photo-manual__outcome">
         {renderOutcome(k)}

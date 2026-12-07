@@ -12,6 +12,7 @@
  * `VITE_BASEMAP=off` builds without it (no external requests at all); default `openfreemap`.
  */
 import type { ExpressionSpecification, LayerSpecification, SourceSpecification } from 'maplibre-gl';
+import { OSM_CREDIT } from './attribution';
 import type { MapTokens } from './mapTokens';
 import { BUILDING_FILL_OPACITY, MAJOR_HIGHWAYS, STREET_WIDTH, buildingFillColor, riverPaint } from './style';
 
@@ -19,10 +20,10 @@ export const BASEMAP_ENABLED = (import.meta.env.VITE_BASEMAP ?? 'openfreemap') !
 
 /** TileJSON, not a tile template: the tile path carries a build date that OpenFreeMap rotates. */
 const TILEJSON_URL = 'https://tiles.openfreemap.org/planet';
+/** Ends with the shared OSM credit, so the local layers' copy of it is not shown twice. */
 const ATTRIBUTION =
   '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> ' +
-  '<a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> ' +
-  '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>';
+  `<a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> ${OSM_CREDIT}`;
 
 /** DESIGN.md §4.6, "OpenFreeMap dark, recoloured": values not in tokens.css. */
 const COLOR = {

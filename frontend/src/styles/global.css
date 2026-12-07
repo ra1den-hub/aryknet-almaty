@@ -130,6 +130,11 @@
       transform var(--t-fast),
       box-shadow var(--t-fast);
   }
+  /* a long label wraps; the icon keeps its size */
+  .btn > svg,
+  .btn-ghost > svg {
+    flex: none;
+  }
   .btn:disabled {
     opacity: 0.45;
     cursor: not-allowed;
@@ -1151,6 +1156,10 @@
     padding-inline: var(--s-3);
     pointer-events: none;
   }
+  /* phones: above the folded sheet (--sheet-peek is put on the root by the map page) */
+  :root:has(.map-page.is-mobile) .toasts {
+    inset-block-end: calc(var(--sheet-peek) + var(--s-3));
+  }
   .toast {
     display: flex;
     align-items: flex-start;
@@ -1582,9 +1591,11 @@
     overflow-wrap: anywhere;
   }
 
-  /* mobile (DESIGN.md §3.4) */
+  /* mobile (DESIGN.md §3.4): a lower top bar; everything under it reads --topbar-h */
+  .map-page.is-mobile {
+    --topbar-h: 52px;
+  }
   .map-page.is-mobile .topbar {
-    block-size: 52px;
     padding-inline: var(--s-2);
     gap: var(--s-2);
   }
@@ -1852,7 +1863,7 @@
     inset-inline-end: calc(var(--card-w) + 2 * var(--s-3));
   }
   .is-mobile .map-controls {
-    inset-block: calc(52px + var(--s-3)) auto;
+    inset-block: calc(var(--topbar-h) + var(--s-3)) auto;
   }
   /* HTML markers */
   .map-marker button {
@@ -2072,7 +2083,15 @@
 }
 .map-root .maplibregl-ctrl-bottom-right {
   inset-block-end: 200px;
-  inset-inline-end: 2px;
+  /* the same right edge as the zoom buttons (.map-controls) */
+  inset-inline-end: var(--s-3);
+}
+.map-root .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+  margin-inline-end: 0;
+}
+/* the photo pin stays above the clog, zone and recommendation markers */
+.map-root .maplibregl-marker.map-marker-host--top {
+  z-index: 1;
 }
 .is-mobile .map-root .maplibregl-ctrl-bottom-right {
   inset-block-end: 140px;
@@ -2102,6 +2121,8 @@
 }
 .map-root .maplibregl-ctrl-attrib.maplibregl-compact {
   box-sizing: border-box;
+  /* the (i) button on the axis of the 44 px zoom buttons above */
+  margin-inline-end: calc((var(--h-touch) - var(--attrib-button)) / 2);
   min-block-size: var(--attrib-button);
   border: 1px solid var(--line);
   border-radius: var(--r-3);

@@ -14,7 +14,7 @@ import type { MapHandle, PhotoPin } from '../map/MapView';
 import { initialSimState, simReducer, toSimInput } from '../state/simState';
 import { allStoryPoints, clogStory } from '../state/clogStory';
 import { useJuryScenario } from '../state/useJuryScenario';
-import { BottomSheet, snapHeight, type SheetSnap } from '../components/BottomSheet';
+import { BottomSheet, PEEK_PX, snapHeight, type SheetSnap } from '../components/BottomSheet';
 import { JuryButton } from '../components/JuryButton';
 import { JuryCaption } from '../components/JuryCaption';
 import { MapLoader } from '../components/MapLoader';
@@ -280,17 +280,36 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       dispatch({ type: 'setClog', edgeId, value: k });
       dispatch({ type: 'select', selection: null });
       setHighlight(null);
-      if (mobile) {
+      // phones and tablets: the panel covers too much of the map — it folds away (top bar brings it back)
+      const fold = mobile || tablet;
+      if (fold) {
         setPhotoHidden(true);
         setSnap('peek');
         toast(t('photo.applied.toast', { pct: fmtNum(k * 100), street: arykStreet(graph, edgeId, lang) }));
       }
       // the "clog → zone" frame of the scenario chips (clogStory), plus the photo point
       const points = photoFrame(dataset, simRef.current, edgeId, k, at);
-      mapRef.current?.fitPoints(points, mobile ? { padding: homePadding } : {});
+      mapRef.current?.fitPoints(points, fold ? { padding: homePadding } : {});
     },
-    [mobile, toast, t, graph, lang, dataset, homePadding],
+    [mobile, tablet, toast, t, graph, lang, dataset, homePadding],
   );
+
+  /** A photo outside the pilot area: fold the panel away and look at its point (the point stays). */
+  const showPhotoOnMap = useCallback(() => {
+    setPhotoHidden(true);
+    setSnap('peek');
+    if (photoPoint) mapRef.current?.flyTo(photoPoint, { zoom: PHOTO_CITY_ZOOM });
+  }, [photoPoint]);
+
+  // Phones: toasts sit above the folded sheet; they live outside the page, so the room is put on the root.
+  useEffect(() => {
+    if (!mobile) return undefined;
+    const root = document.documentElement;
+    root.style.setProperty('--sheet-peek', `${PEEK_PX}px`);
+    return () => {
+      root.style.removeProperty('--sheet-peek');
+    };
+  }, [mobile]);
 
   const undoPhotoClog = useCallback((edgeId: string) => dispatch({ type: 'resetClog', edgeId }), []);
 
@@ -489,6 +508,8 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
           onPin={onPhotoPin}
           onApply={applyPhotoClog}
           onUndo={undoPhotoClog}
+          onShowOnMap={showPhotoOnMap}
+          floodZones={pending ? null : result.zones.length}
           onClose={closePhoto}
         />
       </Suspense>

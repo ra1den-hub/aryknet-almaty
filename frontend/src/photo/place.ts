@@ -8,6 +8,7 @@
  */
 import type { BBox, Dataset } from '../data/types';
 import type { EngineGraph, LonLat } from '../engine/types';
+import type { MessageKey } from '../i18n/i18n';
 import { clogStory, storyPoints } from '../state/clogStory';
 import type { SimSnapshot } from '../state/simState';
 import type { PhotoLocation } from './contract';
@@ -112,4 +113,13 @@ export function photoFrame(dataset: Dataset, sim: Pick<SimSnapshot, 'rain' | 'du
   const aryk = dataset.graph.arykById.get(edgeId);
   const points = story ? storyPoints(story) : (aryk?.coords ?? []);
   return [...points, at];
+}
+
+/**
+ * Text after "apply": what the model says now, from the zones of the current run (null while it
+ * is being recalculated), never a guess.
+ */
+export function appliedKey(floodZones: number | null): MessageKey {
+  if (floodZones === null) return 'photo.applied.base';
+  return floodZones === 0 ? 'photo.applied.calm' : 'photo.applied';
 }

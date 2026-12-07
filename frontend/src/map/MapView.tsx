@@ -22,6 +22,7 @@ import { arykStreet, nodeLabel } from '../lib/labels';
 import type { Selection } from '../state/simState';
 import { isBasemapError, watchBasemap, type BasemapState } from './basemap';
 import { BASEMAP_ENABLED } from './cityBasemap';
+import { localAttribution } from './attribution';
 import { HtmlMarker } from './HtmlMarker';
 import { readMapTokens } from './mapTokens';
 import { ParticleOverlay } from './particles';
@@ -130,11 +131,6 @@ export interface PhotoPin {
   caption: string | null;
 }
 
-/** OSM (+ elevation source) attribution from the graph's meta; the optional raster brings its own. */
-function dataAttribution(graph: Dataset['graph']): string {
-  const fromMeta = graph.meta.attribution;
-  return typeof fromMeta === 'string' && fromMeta.trim() ? fromMeta : '© OpenStreetMap contributors';
-}
 
 
 export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(props, ref) {
@@ -197,7 +193,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
       maxBounds: growBBox(bbox, BASEMAP_ENABLED ? CITY_MARGIN_M : MAX_BOUNDS_MARGIN_M) as LngLatBoundsLike,
       dragRotate: false,
       pitchWithRotate: false,
-      attributionControl: { compact: true, customAttribution: dataAttribution(graph) },
+      attributionControl: { compact: true, customAttribution: localAttribution(graph.meta.attribution) },
       keyboard: true,
     });
     instance.touchZoomRotate.disableRotation();
@@ -533,7 +529,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
             );
           })}
           {photoPin && (
-            <HtmlMarker key={`photo-${photoPin.kind}`} map={map} lngLat={photoPin.at} anchor="bottom">
+            <HtmlMarker key={`photo-${photoPin.kind}`} map={map} lngLat={photoPin.at} anchor="bottom" hostClassName="map-marker-host--top">
               <div className={`marker-photo is-${photoPin.kind}`} role="img" aria-label={photoPin.caption ? `${t('photo.marker')}. ${photoPin.caption}` : t('photo.marker')} data-testid="photo-marker" data-kind={photoPin.kind}>
                 <span className="marker-photo__pin" aria-hidden="true">
                   <Camera size={16} strokeWidth={2} />

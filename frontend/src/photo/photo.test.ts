@@ -10,7 +10,9 @@ import { initialSimState, simReducer, toSimInput } from '../state/simState';
 import { analyzePhoto, errorFromResponse, MANUAL_FALLBACK, photoForm, resolveApiUrl, retryAfterSeconds } from './api';
 import { EXPLANATION_MAX, parseAnalysis } from './contract';
 import { checkPhotoFile, PHOTO_MAX_BYTES, uploadName } from './file';
-import { insidePilot, locatePlace, nearestAryk, photoFrame, placeFromAnalysis, SNAP_MAX_M } from './place';
+import { appliedKey, insidePilot, locatePlace, nearestAryk, photoFrame, placeFromAnalysis, SNAP_MAX_M } from './place';
+import ru from '../i18n/ru.json';
+import kk from '../i18n/kk.json';
 
 const params = (paramsRaw as ModelParams).runtime;
 const graph = indexGraph(pilotRaw);
@@ -174,6 +176,32 @@ describe('analyzePhoto', () => {
     expect(form.has('lon')).toBe(false);
   });
 
+  it('asks for the explanation in the interface language (ru by default)', async () => {
+    expect(photoForm(photo, null).get('lang')).toBe('ru');
+    expect(photoForm(photo, null, 'kk').get('lang')).toBe('kk');
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => jsonResponse(200, ok));
+    await analyzePhoto({ apiUrl: 'http://api.test', photo, at: null, lang: 'kk', fetchImpl });
+    expect((fetchImpl.mock.calls[0]?.[1]?.body as FormData).get('lang')).toBe('kk');
+  });
+
+  it('maps 408 upload_timeout (slow network) to its own error, with a text in both languages', async () => {
+    expect(errorFromResponse(408, { detail: 'upload_timeout' })).toBe('upload_timeout');
+    const slow = await analyzePhoto({ apiUrl: 'http://api.test', photo, at: null, fetchImpl: async () => jsonResponse(408, { detail: 'upload_timeout' }) });
+    expect(slow).toEqual({ ok: false, error: 'upload_timeout', status: 408 });
+    expect(ru['photo.error.upload_timeout']).toBe('Медленная сеть — фото не успело загрузиться. Попробуйте ещё раз');
+    expect(kk['photo.error.upload_timeout']).toBeTruthy();
+  });
+
+  it('passes Retry-After of 429 busy on (the countdown of "Проверить")', async () => {
+    const busy = await analyzePhoto({
+      apiUrl: 'http://api.test',
+      photo,
+      at: null,
+      fetchImpl: async () => new Response(JSON.stringify({ detail: 'busy' }), { status: 429, headers: { 'Retry-After': '5' } }),
+    });
+    expect(busy).toEqual({ ok: false, error: 'busy', status: 429, retryAfterS: 5 });
+  });
+
   it('maps 503 photo_ai_unavailable and 413', async () => {
     const off = await analyzePhoto({ apiUrl: 'http://api.test', photo, at: null, fetchImpl: async () => jsonResponse(503, { detail: 'photo_ai_unavailable' }) });
     expect(off).toEqual({ ok: false, error: 'unavailable', status: 503 });
@@ -277,5 +305,25 @@ describe('apply to the model', () => {
     const sim = { rain: 5, duration: 5, clog: {} };
     const points = photoFrame(dataset, sim, EDGE, 0.05, onEdge);
     expect(points.length).toBeGreaterThanOrEqual(edge.coords.length + 1);
+  });
+});
+
+describe('after apply', () => {
+  it('says what the current model run says, nothing before it is ready', () => {
+    expect(appliedKey(null)).toBe('photo.applied.base');
+    expect(appliedKey(0)).toBe('photo.applied.calm');
+    expect(appliedKey(2)).toBe('photo.applied');
+  });
+});
+
+describe('photo texts', () => {
+  it('every photo key has a Kazakh text', () => {
+    const missing = Object.keys(ru).filter((k) => k.startsWith('photo.') && !(k in kk));
+    expect(missing).toEqual([]);
+  });
+
+  it('the consent is about sending only; the privacy line is separate', () => {
+    expect(ru['photo.consent']).not.toMatch(/лица|номера/);
+    expect(ru['photo.privacy']).toBe('Не снимайте лица и номера машин');
   });
 });
