@@ -30,10 +30,10 @@ BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
 from app import photo_ai  # noqa: E402
-from app.paths import DATA_DIR, GRAPH_FILE  # noqa: E402
+from app.paths import DATA_DIR, GRAPH_NAME, area_file, built_area_ids  # noqa: E402
 from app.photo import build_response  # noqa: E402
 from app.photo_image import validate_and_sanitize  # noqa: E402
-from app.photo_rules import PHOTO_CLASSES, ArykIndex, compute_verdicts  # noqa: E402
+from app.photo_rules import PHOTO_CLASSES, ArykIndex, compute_verdicts, locate_in_areas  # noqa: E402
 
 PHOTOS_DIR = DATA_DIR / "photos"
 DEFAULT_OUT = BACKEND.parent / "docs" / "photo_eval.md"
@@ -56,7 +56,8 @@ def expected_verdicts(label: dict[str, Any]) -> set[str]:
 
 async def evaluate(analyzer: photo_ai.PhotoAnalyzer, photos_dir: Path = PHOTOS_DIR) -> list[Row]:
     meta = json.loads((photos_dir / "photos.json").read_text(encoding="utf-8"))
-    index = ArykIndex(json.loads(GRAPH_FILE.read_text(encoding="utf-8")))
+    indexes = [(a, ArykIndex(json.loads(area_file(a, GRAPH_NAME).read_text(encoding="utf-8"))))
+               for a in built_area_ids()]
     rows = []
     for label in meta["photos"]:
         row = Row(id=label["id"], label=label, expected_verdicts=expected_verdicts(label))
@@ -64,7 +65,7 @@ async def evaluate(analyzer: photo_ai.PhotoAnalyzer, photos_dir: Path = PHOTOS_D
             sanitized = validate_and_sanitize((photos_dir / label["file"]).read_bytes())
             ai = await analyzer.analyze(sanitized.jpeg)
             has_point = label.get("lat") is not None and label.get("lon") is not None
-            location = index.locate(label["lat"], label["lon"]) if has_point else None
+            location = locate_in_areas(indexes, label["lat"], label["lon"]) if has_point else None
             row.result = build_response(ai, location)
         except photo_ai.PhotoAIError as exc:
             row.error = exc.code

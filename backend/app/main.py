@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from functools import lru_cache
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -27,7 +27,7 @@ from .paths import GRAPH_NAME, PARAMS_FILE, SCENARIOS_NAME, area_file, area_ids,
 from .photo import build_response
 from .photo_image import MAX_PHOTO_BYTES, UnsupportedImage, validate_and_sanitize
 from .photo_limits import PhotoLimiter
-from .photo_rules import ArykIndex
+from .photo_rules import ArykIndex, locate_in_areas
 from .schemas import (
     GraphStateResponse,
     HealthResponse,
@@ -146,6 +146,10 @@ class _State:
     def area(self, area_id: str | None = None) -> _Area:
         return self.areas[area_id or self.default]
 
+    def locate(self, lat: float, lon: float) -> dict[str, Any]:
+        """Photo point -> nearest aryk among all built areas (areas.json order breaks ties, §18.7)."""
+        return locate_in_areas([(a.id, a.aryk_index) for a in self.areas.values()], lat, lon)
+
 
 @lru_cache(maxsize=1)
 def state() -> _State:
@@ -234,23 +238,35 @@ def _validation_error(loc: list[Any], msg: str, value: Any) -> JSONResponse:
     )
 
 
+def _unknown_area(loc: list[Any], value: str) -> JSONResponse:
+    # The id is echoed only after the length/pattern checks of AreaId (at most 32 safe characters).
+    return _validation_error(loc, f"unknown area; one of: {', '.join(state().areas)}", value)
+
+
 @app.get("/health", response_model=HealthResponse)
 def health() -> dict[str, Any]:
     st = state()
-    return {"status": "ok", "model_version": ge.MODEL_VERSION, "area": st.default}
+    return {"status": "ok", "model_version": ge.MODEL_VERSION, "area": st.default, "areas": list(st.areas)}
 
 
-@app.get("/graph-state", response_model=GraphStateResponse)
-def graph_state() -> dict[str, Any]:
+@app.get("/graph-state", response_model=GraphStateResponse, responses={422: {"description": "Unknown area"}})
+def graph_state(
+    area: str | None = Query(default=None, min_length=1, max_length=32, pattern=r"^[a-z][a-z0-9_]*$",
+                             description="built area id; default: the default area"),
+):
     st = state()
-    area = st.area()
-    return {"graph": area.graph_json, "params": st.params, "scenarios": area.scenarios}
+    if area is not None and area not in st.areas:
+        return _unknown_area(["query", "area"], area)
+    data = st.area(area)
+    return {"graph": data.graph_json, "params": st.params, "scenarios": data.scenarios}
 
 
 @app.post("/simulate", response_model=SimulateResponse, responses={422: {"description": "Invalid input"}})
 def simulate(body: SimulateRequest):
     st = state()
-    area = st.area()
+    if body.area is not None and body.area not in st.areas:
+        return _unknown_area(["body", "area"], body.area)
+    area = st.area(body.area)
     for eid in body.clog:
         if eid not in area.graph.aryks:
             return _validation_error(["body", "clog", eid], "unknown edge id", eid)
@@ -374,7 +390,7 @@ async def analyze_photo(
     finally:
         photo_limiter.leave()
 
-    location = state().area().aryk_index.locate(*coords) if coords else None
+    location = state().locate(*coords) if coords else None
     return build_response(ai, location)
 
 

@@ -20,6 +20,9 @@ Rain = Annotated[float, Field(ge=0, le=RAIN_MAX_MM_H, allow_inf_nan=False, stric
 Duration = Annotated[float, Field(ge=DURATION_MIN_MIN, le=DURATION_MAX_MIN, allow_inf_nan=False, strict=True)]
 Clog = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False, strict=True)]
 EdgeId = Annotated[str, Field(min_length=1, max_length=64)]
+# An area id as data/areas.json spells them. The value is checked against the loaded areas and never
+# becomes part of a file path (architecture §18.7).
+AreaId = Annotated[str, Field(min_length=1, max_length=32, pattern=r"^[a-z][a-z0-9_]*$", strict=True)]
 
 
 class SimulateRequest(BaseModel):
@@ -30,6 +33,7 @@ class SimulateRequest(BaseModel):
     rain_mm_h: Rain = Field(description="Rain intensity, mm/h, 0..200")
     duration_min: Duration = Field(description="Rain duration, minutes, 1..1440")
     clog: dict[EdgeId, Clog] = Field(default_factory=dict, description="edge_id -> k_clog 0..1, overrides the graph")
+    area: AreaId | None = Field(default=None, description="built area id (GET /health `areas`); default: the default area")
 
 
 class EdgeResult(BaseModel):
@@ -118,7 +122,8 @@ class SimulateResponse(BaseModel):
 class HealthResponse(BaseModel):
     status: Literal["ok"]
     model_version: str
-    area: str
+    area: str = Field(description="default area id")
+    areas: list[str] = Field(description="built areas in data/areas.json order (= photo attachment priority)")
 
 
 class GraphStateResponse(BaseModel):
@@ -136,10 +141,13 @@ class StageTwoStub(BaseModel):
 
 
 class PhotoLocation(BaseModel):
-    in_pilot: bool = Field(description="true: the point is inside the pilot frame and within ~40 m of an aryk")
-    edge_id: str | None = Field(description="nearest aryk of the graph when in_pilot, else null")
+    area: str | None = Field(description="area whose aryk the photo is tied to; null outside every built area")
+    in_area: bool = Field(description="true: inside the frame of a built area and within ~40 m of its aryk")
+    in_pilot: bool = Field(deprecated=True,
+                           description="deprecated, kept for one release: area == \"pilot\". Read `area`")
+    edge_id: str | None = Field(description="nearest aryk of that area's graph when in_area, else null")
     street: str | None
-    distance_m: float | None = Field(description="distance to that aryk polyline, metres, when in_pilot")
+    distance_m: float | None = Field(description="distance to that aryk polyline, metres, when in_area")
 
 
 class PhotoAnalysisResponse(BaseModel):

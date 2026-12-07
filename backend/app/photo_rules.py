@@ -7,7 +7,7 @@ explanation). The verdict is computed here by fixed, documented rules (docs/mode
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -20,8 +20,11 @@ VERDICT_PRIORITY: tuple[Verdict, ...] = ("flooded", "repair", "clean", "ok")
 CLEAN_K_CLOG = 0.3
 REPAIR_CLASSES = frozenset({"broken_lining", "construction"})
 
-# A photo is tied to an aryk only inside the pilot frame and this close to the aryk polyline.
+# A photo is tied to an aryk only inside an area frame and this close to the aryk polyline.
 ATTACH_MAX_M = 40.0
+# Frames of neighbouring areas meet on a street axis (pilot | Almaly on Nazarbayev Ave) and are drawn a few
+# metres apart; a point this close to a frame edge still counts as inside, so the axis has no gap.
+FRAME_TOLERANCE_M = 10.0
 EARTH_RADIUS_M = 6_371_008.8
 
 
@@ -68,7 +71,7 @@ class _Aryk:
 
 
 class ArykIndex:
-    """Nearest-aryk lookup on the pilot graph (77 polylines: a linear scan is enough)."""
+    """Nearest-aryk lookup on one area graph (pilot 77 polylines, Almaly 1414: a linear scan is enough)."""
 
     def __init__(self, graph_json: dict[str, Any]) -> None:
         frame = graph_json["meta"]["frame"]
@@ -109,14 +112,54 @@ class ArykIndex:
         assert best is not None, "graph has no aryks"
         return best
 
-    def locate(self, lat: float, lon: float) -> dict[str, Any]:
-        """The response `location` object for a point."""
+    def near_frame(self, lat: float, lon: float) -> bool:
+        """Inside the frame or within FRAME_TOLERANCE_M of its edge."""
         if self.in_frame(lat, lon):
+            return True
+        p = self._xy(lon, lat)
+        poly = self._frame
+        return min(_seg_dist(p, poly[i], poly[(i + 1) % len(poly)]) for i in range(len(poly))) <= FRAME_TOLERANCE_M
+
+    def attach(self, lat: float, lon: float) -> tuple[_Aryk, float] | None:
+        """The aryk a photo at this point belongs to: in (or at) the frame and within ATTACH_MAX_M, else None."""
+        if self.near_frame(lat, lon):
             aryk, dist = self.nearest(lat, lon)
             if dist <= ATTACH_MAX_M:
-                return {"in_pilot": True, "edge_id": aryk.edge_id, "street": aryk.street,
-                        "distance_m": round(dist, 1)}
+                return aryk, dist
+        return None
+
+    def locate(self, lat: float, lon: float) -> dict[str, Any]:
+        """Stage-2 `location` of a single graph (kept for the pilot-only callers and tests)."""
+        hit = self.attach(lat, lon)
+        if hit is not None:
+            return {"in_pilot": True, "edge_id": hit[0].edge_id, "street": hit[0].street,
+                    "distance_m": round(hit[1], 1)}
         return {"in_pilot": False, "edge_id": None, "street": None, "distance_m": None}
+
+
+def locate_in_areas(indexes: Sequence[tuple[str, ArykIndex]], lat: float, lon: float,
+                    pilot_id: str = "pilot") -> dict[str, Any]:
+    """The response `location` object (architecture §18.7).
+
+    The nearest aryk among every built area within ATTACH_MAX_M (each area: inside its own frame).
+    Distances are compared at the precision they are reported with (0.1 m); on a tie the area that
+    comes first in data/areas.json wins (the pilot), e.g. on Nazarbayev Ave, shared by both graphs.
+    `in_pilot` keeps its stage-2 meaning (area == pilot) for one release and is deprecated.
+    """
+    best: tuple[float, int, str, _Aryk] | None = None
+    for rank, (area_id, index) in enumerate(indexes):
+        hit = index.attach(lat, lon)
+        if hit is None:
+            continue
+        cand = (round(hit[1], 1), rank, area_id, hit[0])
+        if best is None or cand[:2] < best[:2]:
+            best = cand
+    if best is None:
+        return {"area": None, "in_area": False, "in_pilot": False, "edge_id": None, "street": None,
+                "distance_m": None}
+    dist, _, area_id, aryk = best
+    return {"area": area_id, "in_area": True, "in_pilot": area_id == pilot_id, "edge_id": aryk.edge_id,
+            "street": aryk.street, "distance_m": dist}
 
 
 def _seg_dist(p: tuple[float, float], a: tuple[float, float], b: tuple[float, float]) -> float:

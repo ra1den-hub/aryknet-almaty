@@ -535,8 +535,10 @@ def test_point_in_frame_but_far_from_aryks_is_not_attached(index):
 def test_endpoint_location(client):
     r = post_photo(client, jpeg_bytes(), extra={"lat": "43.2456", "lon": "76.9481"})
     assert r.json()["location"]["edge_id"] == "a_n008_n014_R"
+    assert r.json()["location"]["area"] == "pilot" and r.json()["location"]["in_area"] is True
     r = post_photo(client, jpeg_bytes(), extra={"lat": "43.2384", "lon": "76.9240"})
-    assert r.json()["location"] == {"in_pilot": False, "edge_id": None, "street": None, "distance_m": None}
+    assert r.json()["location"] == {"area": None, "in_area": False, "in_pilot": False, "edge_id": None,
+                                    "street": None, "distance_m": None}
 
 
 # ------------------------------------------------------------------ privacy
@@ -620,3 +622,18 @@ def test_photo_bytes_are_not_logged(client, fake, caplog):
     text = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("aryknet"))
     assert "photo_ai" in text  # we do log the outcome...
     assert "PhoneMaker" not in text and "/9j/" not in text and "Лоток" not in text  # ...but no image or output
+
+
+def test_endpoint_location_in_almaly(client):
+    """Architecture §18.7: a point in the Almaly district is tied to an Almaly aryk; in_pilot is false."""
+    r = post_photo(client, jpeg_bytes(), extra={"lat": "43.2528", "lon": "76.9160"})
+    assert r.status_code == 200, r.text
+    loc = r.json()["location"]
+    assert loc["area"] == "almaly" and loc["in_area"] is True and loc["in_pilot"] is False
+    assert loc["street"] == "Толе би" and loc["edge_id"].startswith("a_n")
+
+
+def test_openapi_marks_in_pilot_deprecated(client):
+    schema = client.get("/openapi.json").json()["components"]["schemas"]["PhotoLocation"]
+    assert schema["properties"]["in_pilot"].get("deprecated") is True
+    assert {"area", "in_area"} <= set(schema["required"])

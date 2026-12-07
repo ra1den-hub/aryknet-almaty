@@ -31,9 +31,11 @@ uv run python scripts/eval_photos.py                     # оценка анал
 
 | Метод | Путь | Ответ |
 |---|---|---|
-| GET | `/health` | `200 {"status": "ok", "model_version": "1", "area": "pilot"}` |
-| GET | `/graph-state` | `200 {"graph": <aryk_graph.geojson>, "params": <model_params.json>, "scenarios": <scenarios.json>}` |
-| POST | `/simulate` | тело `{"rain_mm_h": 0..200, "duration_min": 1..1440, "clog": {"<edge_id>": 0..1}}` (`clog` можно опустить) → `200`, результат §6.3 |
+| GET | `/health` | `200 {"status": "ok", "model_version": "1", "area": "pilot", "areas": ["pilot", "almaly"]}` — `area` район по умолчанию, `areas` собранные районы в порядке `data/areas.json` |
+| GET | `/graph-state?area=<id>` | `200 {"graph": <areas/<id>/aryk_graph.geojson>, "params": <model_params.json>, "scenarios": <areas/<id>/scenarios.json>}`; без `area` — район по умолчанию; неизвестный район — `422` (`loc: ["query", "area"]`) |
+| POST | `/simulate` | тело `{"rain_mm_h": 0..200, "duration_min": 1..1440, "clog": {"<edge_id>": 0..1}, "area": "<id>"}` (`clog` и `area` можно опустить; `area: null` = по умолчанию) → `200`, результат §6.3. Неизвестный район — `422` (`loc: ["body", "area"]`), ребро не из графа выбранного района — `422` (`loc: ["body", "clog", "<edge_id>"]`) |
+
+`area` проверяется по списку загруженных районов (`^[a-z][a-z0-9_]*$`, до 32 символов) и никогда не подставляется в путь файла: файлы районов читаются один раз при старте по id из `data/areas.json`.
 | POST | `/analyze-photo` | `multipart/form-data` с фото → `200`, анализ Claude + вердикт сервера (см. ниже) |
 | POST | `/chat` | `501 {"detail": "TODO этап 2: Claude tool use", "stage": 2}`, тело не читается |
 
@@ -67,7 +69,8 @@ CORS: только `http://localhost:5173`, `http://127.0.0.1:5173` и `http://l
   "culvert_narrowed": false,
   "confidence": "high",
   "explanation": "Лоток засыпан листвой и мусором примерно наполовину.",
-  "location": {"in_pilot": true, "edge_id": "a_n008_n014_R", "street": "Назарбаева", "distance_m": 6.8},
+  "location": {"area": "pilot", "in_area": true, "in_pilot": true, "edge_id": "a_n008_n014_R",
+               "street": "Назарбаева", "distance_m": 6.8},
   "model": "claude-opus-5-5",
   "source": "ai"
 }
@@ -78,7 +81,7 @@ CORS: только `http://localhost:5173`, `http://127.0.0.1:5173` и `http://l
 - `k_clog` — 0..1, округлён до 0.01; его и подставлять в `/simulate` как `clog[edge_id]`.
 - `culvert_narrowed` — поле сверх исходного контракта: признак правила `repair` для `culvert_inlet` (true только вместе с этим классом).
 - `explanation` — 1–2 фразы модели по-русски, ≤ 240 символов. Показывать только как текст.
-- `location` — `null`, если координат нет. Если точка внутри рамки пилота (`meta.frame` графа) и не дальше 40 м от полилинии арыка — `in_pilot: true`, ближайший `edge_id`, `street`, `distance_m`; иначе `{"in_pilot": false, "edge_id": null, "street": null, "distance_m": null}`.
+- `location` — `null`, если координат нет. Ищется ближайший арык среди всех собранных районов: точка внутри рамки района (`meta.frame` графа, допуск 10 м от края — чтобы ось общей улицы, пр. Назарбаева, не была «ничьей») и не дальше 40 м от полилинии арыка. Расстояния сравниваются с точностью 0.1 м; при равенстве выигрывает район, стоящий раньше в `data/areas.json` (пилот). Найден — `area: "<id>"`, `in_area: true`, `edge_id`, `street`, `distance_m`; нет — `{"area": null, "in_area": false, "in_pilot": false, "edge_id": null, "street": null, "distance_m": null}`. **`in_pilot` устарел** (в OpenAPI `deprecated`), означает `area == "pilot"` и будет удалён через один выпуск — новый frontend читает `area`.
 - `model` — модель, которая ответила: при отказе Opus и серверном fallback здесь будет другая модель.
 
 **Ошибки** (`{"detail": ...}`; 422 — в формате FastAPI, как у `/simulate`):

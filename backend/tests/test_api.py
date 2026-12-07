@@ -32,7 +32,8 @@ def scenarios():
 def test_health(client):
     r = client.get("/health")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok", "model_version": ge.MODEL_VERSION, "area": "pilot"}
+    assert r.json() == {"status": "ok", "model_version": ge.MODEL_VERSION, "area": "pilot",
+                        "areas": ["pilot", "almaly"]}
     assert r.headers["x-content-type-options"] == "nosniff"
 
 
