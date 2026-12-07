@@ -91,22 +91,39 @@ export async function zonesCount(page: Page): Promise<number> {
  * until the hit layer sets `cursor: pointer`, then a real click. Returns the click point.
  */
 export async function clickAnySegment(page: Page): Promise<{ x: number; y: number }> {
-  const hit = await page.evaluate(() => {
+  const hit = await findAnySegment(page);
+  await page.mouse.click(hit.x, hit.y);
+  return hit;
+}
+
+/**
+ * Same scan, no click. Needs the normal map cursor (not the crosshair of the photo "pick a place" mode),
+ * so find the pixel first, start picking, then click it.
+ */
+export async function findAnySegment(page: Page, nearCenter = false): Promise<{ x: number; y: number }> {
+  const hit = await page.evaluate((nearCenter) => {
     const canvas = document.querySelector<HTMLCanvasElement>('.maplibregl-canvas');
     if (!canvas) return null;
     const r = canvas.getBoundingClientRect();
     const step = 8;
+    let best: { x: number; y: number; d: number } | null = null;
+    // the free part of the map: left of the right-hand panel (380 px), so "centre" is not under it
+    const cx = nearCenter ? (r.left + r.right) / 2 - 190 : 0;
+    const cy = nearCenter ? (r.top + r.bottom) / 2 : 0;
     for (let y = Math.max(r.top + 70, 70); y < r.bottom - 20; y += step) {
       for (let x = r.left + 20; x < r.right - 20; x += step) {
         const top = document.elementFromPoint(x, y);
         if (!top || !(top === canvas || top.classList.contains('map-particles') || top.classList.contains('maplibregl-canvas-container'))) continue;
         canvas.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y, bubbles: true }));
-        if (canvas.style.cursor === 'pointer') return { x, y };
+        if (canvas.style.cursor === 'pointer') {
+          if (!nearCenter) return { x, y };
+          const d = Math.hypot(x - cx, y - cy);
+          if (!best || d < best.d) best = { x, y, d };
+        }
       }
     }
-    return null;
-  });
+    return best ? { x: best.x, y: best.y } : null;
+  }, nearCenter);
   if (!hit) throw new Error('no aryk found under the cursor');
-  await page.mouse.click(hit.x, hit.y);
   return hit;
 }

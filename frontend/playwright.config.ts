@@ -6,12 +6,18 @@ import { defineConfig } from '@playwright/test';
  *
  * Two builds of the same app, so that tests never flicker on late map tiles:
  * - `local`  (:4173, `VITE_BASEMAP=off`): no external request at all. Every functional / pixel / camera spec runs here.
+ * - `photo`  (:4175, `VITE_BASEMAP=off VITE_API_URL=http://localhost:8799`): the AI path of the photo check, only `photo.spec.ts`
+ *   (its "no server" describe runs in `local`, the one with the API in `photo`). The API is mocked per test with page.route.
  * - `basemap` (:4174, default build with OpenFreeMap): only `basemap.spec.ts` and `offline.spec.ts` run here,
  *   they know how to wait for tiles and allow exactly one external host.
  */
 export const LOCAL_PORT = 4173;
 export const BASEMAP_PORT = 4174;
+export const PHOTO_PORT = 4175;
+/** The photo build points at this address; no backend runs there, `photo.spec.ts` answers `POST /analyze-photo` with page.route. */
+export const PHOTO_API = 'http://localhost:8799';
 const BASEMAP_SPECS = /(basemap|offline)\.spec\.ts$/;
+const PHOTO_SPEC = /photo\.spec\.ts$/;
 
 /** Output goes to node_modules/.e2e (git-ignored, and `npm run build` cannot wipe it under a running preview). */
 const serve = (outDir: string, port: number, env: string) =>
@@ -28,6 +34,7 @@ export default defineConfig({
   projects: [
     { name: 'local', testIgnore: BASEMAP_SPECS, use: { baseURL: `http://localhost:${LOCAL_PORT}` } },
     { name: 'basemap', testMatch: BASEMAP_SPECS, use: { baseURL: `http://localhost:${BASEMAP_PORT}` } },
+    { name: 'photo', testMatch: PHOTO_SPEC, use: { baseURL: `http://localhost:${PHOTO_PORT}` } },
   ],
   webServer: [
     {
@@ -39,6 +46,12 @@ export default defineConfig({
     {
       command: serve('node_modules/.e2e/basemap', BASEMAP_PORT, 'VITE_BASEMAP=openfreemap'),
       url: `http://localhost:${BASEMAP_PORT}/map`,
+      reuseExistingServer: true,
+      timeout: 180_000,
+    },
+    {
+      command: serve('node_modules/.e2e/photo', PHOTO_PORT, `VITE_BASEMAP=off VITE_API_URL=${PHOTO_API}`),
+      url: `http://localhost:${PHOTO_PORT}/map`,
       reuseExistingServer: true,
       timeout: 180_000,
     },

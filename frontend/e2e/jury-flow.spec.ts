@@ -64,18 +64,30 @@ test('jury path: 10 -> 35 -> clog -> zone -> "Почистить" -> 60 -> stage
   await expect(page.getByTestId('rec-row-rebuild').first()).toContainText('Перестроить');
   expect(await zonesCount(page)).toBe(3);
 
-  // stage 2 stubs: visible, marked "скоро", inert on the network
+  // stage 2 chat stub: visible, marked "скоро", inert on the network
   const requests: string[] = [];
   page.on('request', (r) => requests.push(r.url()));
-  for (const id of ['stub-photo', 'stub-chat']) {
-    const stub = page.getByTestId(id);
-    await expect(stub).toBeVisible();
-    await expect(stub).toHaveAttribute('aria-disabled', 'true');
-    await expect(stub).toContainText(/скоро/i);
-    await stub.click({ force: true });
-    await expect(page.locator('.toasts')).toContainText('этапе 2');
-  }
-  expect(requests, 'stubs must not touch the network').toEqual([]);
+  const chat = page.getByTestId('stub-chat');
+  await expect(chat).toBeVisible();
+  await expect(chat).toHaveAttribute('aria-disabled', 'true');
+  await expect(chat).toContainText(/скоро/i);
+  await chat.click({ force: true });
+  await expect(page.locator('.toasts')).toContainText('этапе 2');
+  expect(requests, 'the chat stub must not touch the network').toEqual([]);
+
+  // the photo check is a real feature now: an enabled button that opens the panel, still no POST without a server
+  const photo = page.getByTestId('photo-open');
+  await expect(photo).toBeVisible();
+  await expect(photo).toBeEnabled();
+  await expect(photo).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(photo).not.toContainText(/скоро/i);
+  const writes: string[] = [];
+  page.on('request', (r) => r.method() !== 'GET' && writes.push(`${r.method()} ${r.url()}`));
+  await photo.click();
+  await expect(page.getByTestId('photo-panel')).toBeVisible();
+  await expect(page.locator('.toasts')).not.toContainText('этапе 2');
+  await page.waitForLoadState('networkidle');
+  expect(writes, 'opening the photo panel must send nothing').toEqual([]);
 
   expect(watch.errors).toEqual([]);
 });
