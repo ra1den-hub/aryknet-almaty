@@ -18,7 +18,7 @@ ArykNet показывает арычную сеть центра Алматы �
 
 ```
 OpenStreetMap (улицы, арыки, здания) ─┐
-SRTM 30 м (высоты, OpenTopoData)      ├─► scripts/build_graph.py ─► data/aryk_graph.geojson
+SRTM 30 м (высоты, OpenTopoData)      ├─► scripts/build_graph.py ─► data/areas/<район>/aryk_graph.geojson
                                        ┘                               │
                        data/model_params.json ─────────────────────────┤
                                                                        ▼
@@ -126,7 +126,7 @@ frontend/   React + TypeScript + Vite + MapLibre GL; src/engine — TS-движ�
 backend/    FastAPI: /health, /graph-state, /simulate; заглушки /analyze-photo и /chat (этап 2)
             app/graph_engine.py — Python-движок, tests/ — pytest
 scripts/    build_graph.py — OSM + высоты → граф
-data/       aryk_graph.geojson, streets.geojson, buildings.geojson, model_params.json, scenarios.json
+data/       areas/pilot/, areas/almaly/ (граф, улицы, сценарии по районам), areas.json, model_params.json, photos/
 docs/       architecture.md, model_card.md, DATA_SOURCES.md, SECURITY.md
 ```
 
