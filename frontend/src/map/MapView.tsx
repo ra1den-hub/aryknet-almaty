@@ -275,14 +275,35 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     toggle?.setAttribute('title', t('map.attribution.toggle'));
   }, [map, t]);
 
-  // Fold or unfold the attribution the way MapLibre itself does (it folds after the first drag);
-  // folded, the licence stays one tap away behind the (i) button.
+  // The attribution starts unfolded where there is room and folds the way MapLibre itself does
+  // (after the first drag). Once the user has dragged the map or used the (i) button, it is
+  // never unfolded again on its own. Where there is no room it is folded; the licence stays one
+  // tap away behind the (i) button.
+  const attribTouched = useRef(false);
+  useEffect(() => {
+    if (!map) return undefined;
+    const button = map.getContainer().querySelector('.maplibregl-ctrl-attrib-button');
+    const touch = () => {
+      attribTouched.current = true;
+    };
+    button?.addEventListener('click', touch);
+    map.once('drag', touch);
+    return () => {
+      button?.removeEventListener('click', touch);
+      map.off('drag', touch);
+    };
+  }, [map]);
   useEffect(() => {
     if (!map) return;
     const attrib = map.getContainer().querySelector<HTMLDetailsElement>('details.maplibregl-ctrl-attrib');
     if (!attrib) return;
-    attrib.open = !compactAttribution;
-    attrib.classList.toggle('maplibregl-compact-show', !compactAttribution);
+    if (compactAttribution) {
+      attrib.open = false;
+      attrib.classList.remove('maplibregl-compact-show');
+    } else if (!attribTouched.current) {
+      attrib.open = true;
+      attrib.classList.add('maplibregl-compact-show');
+    }
   }, [map, compactAttribution]);
 
   // --- reduced motion: particles vs chevrons ---------------------------------

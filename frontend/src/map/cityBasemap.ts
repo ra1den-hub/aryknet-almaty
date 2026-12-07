@@ -21,7 +21,7 @@ export const BASEMAP_ENABLED = (import.meta.env.VITE_BASEMAP ?? 'openfreemap') !
 const TILEJSON_URL = 'https://tiles.openfreemap.org/planet';
 const ATTRIBUTION =
   '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> ' +
-  '<a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a>, данные ' +
+  '<a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> ' +
   '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>';
 
 /** DESIGN.md §4.6, "OpenFreeMap dark, recoloured": values not in tokens.css. */
