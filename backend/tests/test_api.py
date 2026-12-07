@@ -32,7 +32,8 @@ def scenarios():
 def test_health(client):
     r = client.get("/health")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok", "model_version": ge.MODEL_VERSION, "area": "pilot"}
+    assert r.json() == {"status": "ok", "model_version": ge.MODEL_VERSION, "area": "pilot",
+                        "areas": ["pilot", "almaly"]}
     assert r.headers["x-content-type-options"] == "nosniff"
 
 
@@ -126,8 +127,8 @@ def test_body_size_limit(client):
     assert r.status_code == 413
 
 
-@pytest.mark.parametrize("path,detail", [("/analyze-photo", "TODO этап 2: YOLO → k_clog"),
-                                         ("/chat", "TODO этап 2: Claude tool use")])
+# /analyze-photo is implemented (tests/test_photo.py); /chat stays a stub.
+@pytest.mark.parametrize("path,detail", [("/chat", "TODO этап 2: Claude tool use")])
 def test_stage_two_stubs(client, path, detail):
     r = client.post(path, json={"message": "привет"})
     assert r.status_code == 501
@@ -140,8 +141,7 @@ def test_stubs_do_not_read_body():
     # The handlers take no parameters, so FastAPI never parses or stores the request body.
     from app import main
 
-    for fn in (main.analyze_photo, main.chat):
-        assert fn.__code__.co_argcount == 0
+    assert main.chat.__code__.co_argcount == 0
 
 
 def test_cors_allowed_origin(client):
@@ -152,6 +152,68 @@ def test_cors_allowed_origin(client):
     assert "access-control-allow-credentials" not in r.headers
     r = client.get("/health", headers={"Origin": "http://127.0.0.1:5173"})
     assert r.headers["access-control-allow-origin"] == "http://127.0.0.1:5173"
+
+
+def test_cors_origins_default_and_parsing():
+    from app.main import CORS_ORIGINS, DEFAULT_CORS_ORIGINS, cors_origins
+
+    assert DEFAULT_CORS_ORIGINS == ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:4173"]
+    if not os.environ.get("ARYKNET_CORS_ORIGINS", "").strip():
+        assert CORS_ORIGINS == DEFAULT_CORS_ORIGINS  # e2e (vite preview on 4173) keeps working
+    assert cors_origins(None) == cors_origins("") == cors_origins("  ") == DEFAULT_CORS_ORIGINS
+    assert cors_origins(" https://Aryk.Example ,http://localhost:8080, https://aryk.example:443,") == [
+        "https://aryk.example", "http://localhost:8080"]  # browsers send lowercase, no default port
+    assert cors_origins("http://[::1]:5173") == ["http://[::1]:5173"]
+
+
+@pytest.mark.parametrize("bad", ["*", "https://*.aryk.example", "https://aryk.example/", "https://aryk.example/app",
+                                 "aryk.example", "ftp://aryk.example", "https://u:p@aryk.example",
+                                 "https://aryk.example:99999", "https://aryk.example?x=1", " , ", "null"])
+def test_cors_origins_rejects_malformed(bad):
+    from app.main import cors_origins
+
+    with pytest.raises(ValueError, match="ARYKNET_CORS_ORIGINS"):
+        cors_origins(bad)
+
+
+_CORS_ENV_PROBE = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from fastapi.testclient import TestClient
+from app.main import CORS_ORIGINS, app
+out = {"origins": CORS_ORIGINS}
+with TestClient(app) as c:
+    for origin in ("https://aryk.example", "http://localhost:5173"):
+        pre = c.options("/simulate", headers={"Origin": origin, "Access-Control-Request-Method": "POST"})
+        photo = c.post("/analyze-photo", headers={"Origin": origin}, files={"consent": (None, "true")})
+        out[origin] = [pre.headers.get("access-control-allow-origin"), photo.status_code, photo.json()]
+print(json.dumps(out))
+"""
+
+
+def _run_with_cors_env(value: str) -> subprocess.CompletedProcess:
+    env = {k: v for k, v in os.environ.items() if "ANTHROPIC_API_KEY" not in k}
+    env["ARYKNET_CORS_ORIGINS"] = value
+    return subprocess.run([sys.executable, "-c", _CORS_ENV_PROBE, str(Path(__file__).resolve().parents[1])],
+                          capture_output=True, text=True, timeout=60, env=env, check=False)
+
+
+def test_cors_origins_from_env_drive_cors_and_the_photo_origin_check():
+    proc = _run_with_cors_env("https://aryk.example")
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    out = json.loads(proc.stdout)
+    assert out["origins"] == ["https://aryk.example"]
+    allowed, other = out["https://aryk.example"], out["http://localhost:5173"]
+    assert allowed[0] == "https://aryk.example"
+    assert allowed[1:] == [503, {"detail": "photo_ai_unavailable"}]  # past the Origin check (no key here)
+    assert other[0] is None
+    assert other[1:] == [403, {"detail": "origin_not_allowed"}]       # the default list is gone
+
+
+def test_malformed_cors_env_fails_the_start():
+    proc = _run_with_cors_env("https://aryk.example/")
+    assert proc.returncode != 0
+    assert "ARYKNET_CORS_ORIGINS" in proc.stderr
 
 
 @pytest.mark.parametrize("origin", ["http://evil.example", "http://localhost:3000", "null"])
@@ -225,7 +287,7 @@ def test_body_limit_rejects_bad_content_length(client):
     assert r.status_code == 413
 
 
-@pytest.mark.parametrize("path", ["/analyze-photo", "/chat"])
+@pytest.mark.parametrize("path", ["/chat"])
 def test_stubs_still_501_with_large_chunked_body(client, path):
     r = client.post(path, content=_chunked(b"\0" * (300 * 1024)),
                     headers={"Content-Type": "application/octet-stream"})

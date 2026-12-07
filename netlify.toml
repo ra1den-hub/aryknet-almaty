@@ -1,0 +1,10 @@
+# Netlify build settings only. Redirects and headers live in
+# frontend/public/_redirects and frontend/public/_headers (copied into dist by Vite),
+# so they apply to both Git builds and manual `netlify deploy --dir`.
+[build]
+  base = "frontend"
+  command = "npm ci && npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"

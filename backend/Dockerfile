@@ -25,4 +25,5 @@ COPY data /srv/data
 USER aryknet
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header", \
+     "--limit-concurrency", "64", "--timeout-keep-alive", "5"]

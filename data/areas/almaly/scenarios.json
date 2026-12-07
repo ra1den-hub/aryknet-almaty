@@ -1,0 +1,8 @@
+[
+  { "id": "clean_10", "title_key": "scenario.clean_10", "rain_mm_h": 10, "duration_min": 30, "clog": {} },
+  { "id": "clean_35", "title_key": "scenario.clean_35", "rain_mm_h": 35, "duration_min": 30, "clog": {} },
+  { "id": "clog_south_35", "title_key": "scenario.clog_south_35", "rain_mm_h": 35, "duration_min": 30,
+    "clog": { "a_n347_n350_R": 0.9 },
+    "focus": { "edge_id": "a_n347_n350_R", "zone_node_id": "n440" } },
+  { "id": "clean_60", "title_key": "scenario.clean_60", "rain_mm_h": 60, "duration_min": 30, "clog": {} }
+]

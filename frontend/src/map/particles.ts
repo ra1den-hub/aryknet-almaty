@@ -10,6 +10,8 @@ import { particleColor, type MapTokens } from './mapTokens';
 const EARTH_CIRCUMFERENCE_M = 40_075_016.686;
 const TILE_PX = 512;
 const MIN_ZOOM = 13;
+/** DESIGN.md §10.5: in a dense area particles start at z14 and stop below 13.8 (no blinking at the threshold). */
+const DENSE_ZOOM = { on: 14, off: 13.8 } as const;
 const SPEED = { base: 14, range: 58, minPx: 12, maxPx: 140, refZoom: 15 } as const;
 const DENSITY = { perMeters: 100, min: 1, max: 6 } as const;
 const CLOG_SPACING = 0.4;
@@ -63,6 +65,35 @@ export function referenceFlow(graph: EngineGraph): number {
 export interface ParticleOptions {
   mobile: boolean;
   tokens: MapTokens;
+  /** Dense area: z14 threshold with hysteresis, fade of the canvas, budget to the biggest flows. */
+  dense?: boolean;
+}
+
+/** Whether particles are drawn at `zoom`, given whether they were drawn in the last frame. */
+export function particlesVisible(zoom: number, wasVisible: boolean, dense: boolean): boolean {
+  if (!dense) return zoom >= MIN_ZOOM;
+  return zoom >= (wasVisible ? DENSE_ZOOM.off : DENSE_ZOOM.on);
+}
+
+/**
+ * Particles per visible track within `limit`. Pilot: every track scaled alike. Dense area
+ * (§18.6): when short of budget, the tracks with the biggest flow get theirs first.
+ */
+export function particleBudget(tracks: readonly { length: number; density: number; flow: number }[], limit: number, byFlow: boolean): number[] {
+  const total = tracks.reduce((sum, t) => sum + Math.max(1, t.length * t.density), 0);
+  const scale = total > limit ? limit / total : 1;
+  const wanted = tracks.map((t) => Math.max(1, Math.round(t.length * t.density)));
+  if (scale === 1 || !byFlow) return tracks.map((t) => Math.max(1, Math.round(t.length * t.density * scale)));
+  const order = tracks.map((_, i) => i).sort((a, b) => (tracks[b]?.flow ?? 0) - (tracks[a]?.flow ?? 0) || a - b);
+  const out = new Array<number>(tracks.length).fill(0);
+  let left = limit;
+  for (const i of order) {
+    const n = Math.min(wanted[i] ?? 0, left);
+    out[i] = n;
+    left -= n;
+    if (left <= 0) break;
+  }
+  return out;
 }
 
 export class ParticleOverlay {
@@ -78,6 +109,7 @@ export class ParticleOverlay {
   private frameAvg = 16;
   private paused = false;
   private running = false;
+  private visible = false;
 
   constructor(
     private readonly map: MapLibreMap,
@@ -109,6 +141,8 @@ export class ParticleOverlay {
       }),
     );
     this.resize();
+    // dense area: hidden until the first frame at z14+, so it fades in
+    if (options.dense) canvas.classList.add('is-hidden');
     map.on('resize', this.resize);
     document.addEventListener('visibilitychange', this.onVisibility);
     if (options.mobile) {
@@ -229,12 +263,19 @@ export class ParticleOverlay {
     this.last = now;
     this.trackFramePerf(dtMs, now);
     if (this.paused || !this.ctx) return;
-    this.clear();
     const zoom = this.map.getZoom();
-    if (zoom < MIN_ZOOM) {
+    const visible = particlesVisible(zoom, this.visible, this.options.dense ?? false);
+    if (visible !== this.visible) {
+      this.visible = visible;
+      // dense area: the canvas fades (CSS, --t-slow); the last frame stays while it fades out
+      if (this.options.dense) this.canvas.classList.toggle('is-hidden', !visible);
+    }
+    if (!visible) {
       this.lastCount = 0;
+      if (!this.options.dense) this.clear();
       return;
     }
+    this.clear();
     this.draw(Math.min(dtMs / 1000, MAX_DT_S), zoom);
   };
 
@@ -243,8 +284,7 @@ export class ParticleOverlay {
     const bounds = this.map.getBounds();
     const [west, south, east, north] = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()];
     const visible = this.tracks.filter((t) => t.bbox[2] >= west && t.bbox[0] <= east && t.bbox[3] >= south && t.bbox[1] <= north);
-    const wanted = visible.reduce((sum, t) => sum + Math.max(1, t.length * t.density), 0);
-    const scale = wanted > this.limit ? this.limit / wanted : 1;
+    const counts = particleBudget(visible, this.limit, this.options.dense ?? false);
     const zoomScale = 2 ** (zoom - SPEED.refZoom);
     const lat = (south + north) / 2;
     const metersPerPx = (EARTH_CIRCUMFERENCE_M * Math.cos(toRad(lat))) / (TILE_PX * 2 ** zoom);
@@ -254,11 +294,12 @@ export class ParticleOverlay {
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
     let drawn = 0;
-    for (const track of visible) {
+    visible.forEach((track, index) => {
+      const count = counts[index] ?? 0;
       const px = Math.min(SPEED.maxPx, Math.max(SPEED.minPx, (SPEED.base + SPEED.range * Math.min(track.flow / this.qRef, 1)) * zoomScale));
       const speedM = px * metersPerPx * track.speedFactor;
       track.phase = (track.phase + speedM * dt) % track.length;
-      const count = Math.max(1, Math.round(track.length * track.density * scale));
+      if (count === 0) return;
       const spacing = track.length / count;
       const tail = particleColor(track.load, t);
       for (let i = 0; i < count; i++) {
@@ -280,7 +321,7 @@ export class ParticleOverlay {
         ctx.fill();
         drawn++;
       }
-    }
+    });
     ctx.globalCompositeOperation = 'source-over';
     this.lastCount = drawn;
   }

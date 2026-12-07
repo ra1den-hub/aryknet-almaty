@@ -1,0 +1,2 @@
+# SPA fallback: BrowserRouter routes (/map) are served by index.html. Real files win (no force).
+/*  /index.html  200

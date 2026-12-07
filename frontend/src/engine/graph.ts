@@ -11,8 +11,10 @@ import type {
   GraphMeta,
   LonLat,
   NodeProps,
+  OutletKind,
   StreetProps,
 } from './types';
+import { OUTLET_KINDS } from './types';
 
 export class GraphFormatError extends Error {
   override name = 'GraphFormatError';
@@ -60,8 +62,30 @@ function pointCoords(geometry: unknown, where: string): LonLat {
   return [lon, lat];
 }
 
+/** `inlet_fraction`: absent or null → runtime value; otherwise a number within 0..1 (as in Python). */
+function inletFraction(props: Json, where: string): number | null {
+  const value = props.inlet_fraction;
+  if (value === undefined || value === null) return null;
+  if (!isNum(value) || value < 0 || value > 1) fail(`${where}: inlet_fraction must be within 0..1`);
+  return value;
+}
+
+/** `outlet_kind` is set exactly on outlets; an outlet without it is `boundary` (the pilot). */
+function outletKind(props: Json, isOutlet: boolean, where: string): OutletKind | null {
+  const raw = props.outlet_kind;
+  let kind: OutletKind | null;
+  if (raw === undefined || raw === null || raw === '') kind = isOutlet ? 'boundary' : null;
+  else if (oneOf(OUTLET_KINDS)(raw)) kind = raw;
+  else fail(`${where}: bad outlet_kind ${JSON.stringify(raw)}`);
+  if ((kind !== null) !== isOutlet) fail(`${where}: outlet_kind must be set exactly on outlets`);
+  return kind;
+}
+
 function parseNode(props: Json, geometry: unknown): EngineNode {
   const where = `node ${String(props.id)}`;
+  const isOutlet = req(props, 'is_outlet', isBool, where);
+  const assumed = props.assumed_capacity_lps;
+  if (assumed !== undefined && assumed !== null && (!isNum(assumed) || assumed < 0)) fail(`${where}: bad assumed_capacity_lps`);
   const node: NodeProps = {
     kind: 'node',
     id: req(props, 'id', isStr, where),
@@ -71,10 +95,16 @@ function parseNode(props: Json, geometry: unknown): EngineNode {
     ...(isStr(props.label_kk) ? { label_kk: props.label_kk } : {}),
     streets: req(props, 'streets', isStrArr, where),
     catchment_m2: req(props, 'catchment_m2', isNum, where),
-    is_outlet: req(props, 'is_outlet', isBool, where),
+    is_outlet: isOutlet,
     outlet_capacity_lps: req(props, 'outlet_capacity_lps', isNum, where),
     is_sink: req(props, 'is_sink', isBool, where),
     surface_to: req(props, 'surface_to', isStrOrNull, where),
+    inlet_fraction: inletFraction(props, where),
+    outlet_kind: outletKind(props, isOutlet, where),
+    assumed_capacity_lps: isNum(assumed) ? assumed : 0,
+    ...(isStr(props.river) ? { river: props.river } : {}),
+    ...(isStr(props.river_link) ? { river_link: props.river_link } : {}),
+    ...(oneOf(['osm', 'generated'] as const)(props.source) ? { source: props.source } : {}),
   };
   const [lon, lat] = pointCoords(geometry, where);
   return { ...node, lon, lat };

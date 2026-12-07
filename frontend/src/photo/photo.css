@@ -1,0 +1,554 @@
+/* Photo check panel (lazy chunk). Layer order is declared in styles/global.css; only tokens are used. */
+@layer components {
+  .photo-panel {
+    display: flex;
+    flex-direction: column;
+    inline-size: 100%;
+    min-block-size: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--r-3);
+    background: var(--bg-1);
+    box-shadow: var(--shadow-panel);
+    animation: card-in var(--t-slow) var(--ease-out);
+  }
+  .photo-panel.is-mobile {
+    border-radius: 0;
+    border-inline: 0;
+    border-block-end: 0;
+    box-shadow: none;
+    animation-name: toast-in;
+  }
+  .photo-panel__head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--s-2);
+    padding: var(--s-3) var(--s-3) var(--s-2) var(--s-4);
+    border-block-end: 1px solid var(--line);
+  }
+  .photo-panel__title {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    padding-block-start: 6px;
+    font-size: var(--fs-ui);
+    font-weight: var(--fw-semibold);
+    line-height: 1.35;
+  }
+  .photo-panel__title svg {
+    flex: none;
+    color: var(--water);
+  }
+  .photo-panel__title:focus-visible {
+    border-radius: var(--r-1);
+  }
+  /* 44 × 44 like every touch target; inside the panel it needs no shadow of its own */
+  .photo-panel__close {
+    flex: none;
+    box-shadow: none;
+  }
+  /* the only scrolling part: header stays, body scrolls */
+  .photo-panel__body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-5);
+    min-block-size: 0;
+    padding: var(--s-4);
+    overflow: auto;
+    overscroll-behavior: contain;
+    container-type: inline-size;
+  }
+  .photo-panel.is-mobile .photo-panel__body {
+    padding-block-end: calc(var(--s-6) + env(safe-area-inset-bottom));
+  }
+  .photo-panel__intro {
+    color: var(--text-2);
+    font-size: var(--fs-ui);
+  }
+
+  .photo-step {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-2);
+  }
+  .photo-step__optional {
+    color: var(--text-3);
+    font-weight: var(--fw-medium);
+    letter-spacing: normal;
+    text-transform: none;
+  }
+  /* one column in the narrow side panel; two equal cells of equal height from 343 px (phones) */
+  .photo-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: 1fr;
+    gap: var(--s-2);
+  }
+  @container (min-width: 343px) {
+    .photo-actions {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .photo-actions > :only-child {
+      grid-column: 1 / -1;
+    }
+  }
+  .photo-privacy {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s-2);
+    color: var(--text-2);
+  }
+  .photo-privacy svg {
+    flex: none;
+    margin-block-start: 2px;
+  }
+  .photo-hint {
+    color: var(--text-3);
+    font-size: var(--fs-micro);
+    line-height: 1.4;
+  }
+  .form-error {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s-2);
+    color: var(--flood-text);
+    font-size: var(--fs-ui);
+  }
+  .form-error svg {
+    flex: none;
+    margin-block-start: 2px;
+  }
+
+  .photo-preview {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    margin: 0;
+  }
+  .photo-preview__img {
+    display: block;
+    inline-size: 100%;
+    block-size: auto;
+    aspect-ratio: 4 / 3;
+    max-block-size: 220px;
+    object-fit: cover;
+    border: 1px solid var(--line);
+    border-radius: var(--r-2);
+    background: var(--bg-2);
+  }
+  .photo-preview__meta {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--s-2);
+    color: var(--text-3);
+    font-size: var(--fs-micro);
+  }
+  .photo-preview__name {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .photo-picking {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    padding: var(--s-1) var(--s-1) var(--s-1) var(--s-3);
+    border: 1px solid var(--water);
+    border-radius: var(--r-2);
+    background: var(--water-a12);
+    font-size: var(--fs-ui);
+  }
+  .photo-picking > span {
+    flex: 1;
+  }
+  .photo-picking > svg {
+    flex: none;
+    color: var(--water);
+  }
+  .photo-point {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s-1) var(--s-2);
+    font-size: var(--fs-ui);
+  }
+
+  /* consent: a real checkbox, 44 px tap row */
+  .checkbox {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s-3);
+    font-size: var(--fs-ui);
+    line-height: 1.4;
+  }
+  .checkbox input {
+    --check-size: 20px;
+    display: grid;
+    flex: none;
+    place-content: center;
+    inline-size: var(--check-size);
+    block-size: var(--check-size);
+    margin: 0;
+    margin-block-start: 1px;
+    border: 1px solid var(--line-control);
+    border-radius: var(--r-1);
+    background: var(--bg-2);
+    cursor: pointer;
+    appearance: none;
+    transition:
+      background-color var(--t-fast),
+      border-color var(--t-fast);
+  }
+  /* the tick: drawn in --ink on the --water box */
+  .checkbox input::before {
+    content: '';
+    inline-size: calc(var(--check-size) * 0.6);
+    block-size: calc(var(--check-size) * 0.6);
+    background: var(--ink);
+    clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%);
+    transform: scale(0);
+    transition: transform var(--t-fast);
+  }
+  .checkbox input:checked {
+    border-color: var(--water);
+    background: var(--water);
+  }
+  .checkbox input:checked::before {
+    transform: scale(1);
+  }
+  .checkbox input:hover:not(:disabled):not(:checked) {
+    background: var(--bg-3);
+  }
+  .checkbox input:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .checkbox input:focus-visible {
+    border-radius: var(--r-1);
+    box-shadow: var(--ring);
+  }
+  .checkbox label {
+    min-block-size: var(--h-touch);
+    cursor: pointer;
+  }
+  .photo-submit {
+    inline-size: 100%;
+  }
+  .photo-loading {
+    display: flex;
+    align-items: center;
+    gap: var(--s-3);
+    padding: var(--s-3);
+    border: 1px solid var(--line-control);
+    border-radius: var(--r-2);
+    background: var(--bg-2);
+  }
+  .photo-loading > svg {
+    flex: none;
+    color: var(--water);
+  }
+  .photo-loading__text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    font-size: var(--fs-ui);
+    font-weight: var(--fw-medium);
+  }
+  .spin {
+    animation: spin 900ms linear infinite;
+  }
+
+  .photo-answer {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-4);
+  }
+  .photo-answer:empty {
+    display: none;
+  }
+  .photo-error {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--s-2);
+  }
+  .photo-notice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    padding: var(--s-3);
+    border: 1px solid var(--line-control);
+    border-radius: var(--r-2);
+    background: var(--bg-2);
+    color: var(--text-2);
+    font-size: var(--fs-ui);
+  }
+  .photo-notice__title {
+    color: var(--text-1);
+    font-weight: var(--fw-semibold);
+  }
+  .photo-again {
+    align-self: flex-start;
+    font-size: var(--fs-ui);
+  }
+
+  /* verdict (DESIGN.md: "Почистить" orange circle, red square "Исправить", red "Затоплено") */
+  .verdict {
+    --verdict: var(--water);
+    --verdict-text: var(--water);
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-3);
+    padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4);
+    border: 1px solid var(--line);
+    border-inline-start: 3px solid var(--verdict);
+    border-radius: var(--r-2);
+    background: var(--bg-2);
+  }
+  .verdict.is-clean {
+    --verdict: var(--road);
+    --verdict-text: var(--road);
+  }
+  .verdict.is-flooded,
+  .verdict.is-repair {
+    --verdict: var(--flood);
+    --verdict-text: var(--flood-text);
+  }
+  .verdict.is-not_aryk {
+    --verdict: var(--line-control);
+    --verdict-text: var(--text-1);
+  }
+  .verdict__head {
+    display: flex;
+    align-items: center;
+    gap: var(--s-3);
+  }
+  .verdict__shape {
+    display: grid;
+    flex: none;
+    place-items: center;
+    inline-size: 40px;
+    block-size: 40px;
+    border: 2px solid var(--bg-0);
+    border-radius: 50%;
+    background: var(--verdict);
+    color: var(--ink);
+  }
+  .verdict.is-repair .verdict__shape {
+    border-radius: 6px;
+  }
+  .verdict.is-not_aryk .verdict__shape {
+    background: var(--bg-3);
+    color: var(--text-2);
+  }
+  .verdict__title {
+    color: var(--verdict-text);
+    font-size: var(--fs-h2);
+    font-weight: var(--fw-bold);
+    line-height: 1.25;
+  }
+  .verdict__title:focus-visible {
+    border-radius: var(--r-1);
+  }
+  /* scrolled to under the panel's own padding, not flush with its edge */
+  .photo-answer {
+    scroll-margin-block-start: var(--s-4);
+  }
+  .verdict__soft {
+    color: var(--text-2);
+    font-size: var(--fs-ui);
+  }
+  .verdict__also {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--s-1) var(--s-3);
+  }
+  .verdict__term,
+  .verdict__facts dt {
+    color: var(--text-2);
+    font-size: var(--fs-micro);
+  }
+  .tag.is-flooded,
+  .tag.is-repair {
+    color: var(--flood-text);
+  }
+  .tag.is-ok {
+    color: var(--water);
+  }
+  .tag.is-not_aryk {
+    color: var(--text-2);
+  }
+  .verdict__facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s-2) var(--s-3);
+  }
+  .verdict__facts dd {
+    font-size: var(--fs-ui);
+    font-weight: var(--fw-medium);
+  }
+  .verdict__wide {
+    grid-column: 1 / -1;
+  }
+  .verdict__explanation {
+    margin: 0;
+    padding-inline-start: var(--s-3);
+    border-inline-start: 2px solid var(--line-control);
+    color: var(--text-1);
+    font-size: var(--fs-ui);
+    overflow-wrap: anywhere;
+  }
+  .verdict__ai {
+    color: var(--text-2);
+    font-size: var(--fs-micro);
+    font-weight: var(--fw-semibold);
+  }
+  .verdict__model {
+    margin-block-start: calc(-1 * var(--s-2));
+    color: var(--text-3);
+    font-size: var(--fs-micro);
+  }
+
+  /* what the photo means at its place */
+  .photo-apply {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--s-2);
+    padding-block-start: var(--s-3);
+    border-block-start: 1px solid var(--line);
+  }
+  .photo-apply__where {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--s-1) var(--s-2);
+    font-size: var(--fs-ui);
+    font-weight: var(--fw-medium);
+    overflow-wrap: anywhere;
+  }
+  .photo-apply__done {
+    color: var(--text-1);
+    font-size: var(--fs-ui);
+  }
+  .photo-apply > .btn-sm {
+    align-self: flex-start;
+  }
+  .photo-signal {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--s-2);
+    padding-block-start: var(--s-3);
+    border-block-start: 1px solid var(--line);
+  }
+  .photo-signal__text {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s-2);
+    color: var(--text-1);
+    font-size: var(--fs-ui);
+  }
+  .photo-signal svg {
+    flex: none;
+    margin-block-start: 2px;
+    color: var(--text-2);
+  }
+
+  /* after the verdict: photo and place in one row */
+  .photo-summary {
+    --thumb: 56px;
+    display: grid;
+    grid-template-columns: var(--thumb) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--s-3);
+    padding: var(--s-2);
+    border: 1px solid var(--line);
+    border-radius: var(--r-2);
+    background: var(--bg-2);
+  }
+  .photo-summary__thumb {
+    display: block;
+    inline-size: var(--thumb);
+    block-size: var(--thumb);
+    object-fit: cover;
+    border-radius: var(--r-1);
+    background: var(--bg-3);
+  }
+  .photo-summary__body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    min-inline-size: 0;
+  }
+  .photo-summary__place {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 var(--s-2);
+    color: var(--text-2);
+    font-size: var(--fs-micro);
+    overflow-wrap: anywhere;
+  }
+  /* ghost buttons line up with the text, their padding hangs into the gap */
+  .photo-summary__replace {
+    align-self: flex-start;
+    margin-inline-start: calc(-1 * var(--s-2));
+  }
+
+  .photo-manual {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-2);
+  }
+  .photo-manual__outcome {
+    /* not flush with the panel's edge after the scroll to it */
+    scroll-margin-block: var(--s-4);
+  }
+  /* touch: every action of the panel is at least 44 px high (tablets included) */
+  @media (pointer: coarse), (max-width: 1023.98px) {
+    .photo-panel .btn,
+    .photo-panel .btn-ghost,
+    .photo-panel .photo-again,
+    .photo-panel .segmented__cell {
+      min-block-size: var(--h-touch);
+    }
+  }
+  .photo-manual__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s-2);
+    margin-block-start: var(--s-2);
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .photo-panel {
+    animation: none;
+  }
+  /* the text says it is working; the icon stays still */
+  .spin {
+    animation: none;
+  }
+}
+
+/* Windows high contrast: the system checkbox, not a drawn one */
+@media (forced-colors: active) {
+  .checkbox input {
+    appearance: auto;
+  }
+  .checkbox input::before {
+    display: none;
+  }
+}

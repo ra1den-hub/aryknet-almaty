@@ -12,11 +12,10 @@ import type { PaddingOptions } from 'maplibre-gl';
 import type { Dataset, Scenario } from '../data/types';
 import type { LonLat } from '../engine/types';
 import { useI18n } from '../i18n/i18n';
-import { fmtNum } from '../lib/format';
-import { arykStreet, nodeLabel } from '../lib/labels';
 import type { MapHandle } from '../map/MapView';
-import { clogStory } from './clogStory';
+import { allStoryPoints, clogStory } from './clogStory';
 import type { SimAction, SimSnapshot } from './simState';
+import { arykCaption, clogCaption, overflowCaption, storyFacts, zoneCaption, type StoryFacts } from './storyCaption';
 
 const STEP_MS = [4000, 4000, 3000, 4000, 7000, 6000, 6000, 7000] as const;
 const HOLD_MS = 4000;
@@ -46,10 +45,12 @@ export interface JuryUi {
 interface Plan {
   clog: Record<string, number>;
   edgeId: string;
-  edgeCoords: LonLat[];
-  street: string;
-  zone: { nodeId: string; label: string; kind: 'sink' | 'outlet'; volume: number; at: LonLat } | null;
+  zone: { nodeId: string; at: LonLat } | null;
   path: LonLat[];
+  /** every clog and every zone they create: the frame of the recommendations step */
+  allPoints: LonLat[];
+  /** what the captions say, all from the scenario and the model run */
+  facts: StoryFacts;
 }
 
 export interface JuryState {
@@ -76,15 +77,14 @@ function buildPlan(dataset: Dataset, lang: 'ru' | 'kk'): Plan | null {
   if (!scenario) return null;
   const story = clogStory(dataset, scenario, JURY_RAIN, JURY_DURATION);
   if (!story) return null;
-  const { graph } = dataset;
   const z = story.zone;
   return {
     clog: { ...scenario.clog },
     edgeId: story.aryk.id,
-    edgeCoords: story.aryk.coords,
-    street: arykStreet(graph, story.aryk.id, lang),
-    zone: z ? { nodeId: z.node_id, label: nodeLabel(graph, z.node_id, lang), kind: z.kind, volume: z.volume_m3, at: [z.lon, z.lat] } : null,
+    zone: z ? { nodeId: z.node_id, at: [z.lon, z.lat] } : null,
     path: story.path,
+    allPoints: allStoryPoints(story),
+    facts: storyFacts(dataset.graph, story, lang),
   };
 }
 
@@ -168,7 +168,7 @@ export function useJuryScenario(dataset: Dataset, dispatch: Dispatch<SimAction>,
           const at = map?.edgeMidpoint(plan.edgeId);
           dispatch({ type: 'select', selection: { type: 'edge', id: plan.edgeId } });
           if (at) map?.flyTo(at, { zoom: 16.5, pitch: 35, duration: 3200, curve: 1.4, padding });
-          return t('jury.s2', { street: plan.street });
+          return arykCaption(t, plan.facts);
         }
         case 2:
           CLOG_ANIMATION.forEach((k, n) =>
@@ -176,9 +176,9 @@ export function useJuryScenario(dataset: Dataset, dispatch: Dispatch<SimAction>,
               for (const id of Object.keys(plan.clog)) dispatch({ type: 'setClog', edgeId: id, value: Math.min(k, plan.clog[id] ?? k) });
             }, n * CLOG_STEP_MS),
           );
-          return t('jury.s3');
+          return clogCaption(t, plan.facts);
         case 3:
-          return t('jury.s4');
+          return overflowCaption(t, plan.facts);
         case 4: {
           const points = plan.path.slice(1);
           points.forEach((p, n) =>
@@ -190,17 +190,18 @@ export function useJuryScenario(dataset: Dataset, dispatch: Dispatch<SimAction>,
           return t('jury.s5');
         }
         case 5:
-          if (!plan.zone) return t('jury.s6.none');
-          u.setHighlight(plan.zone.nodeId);
-          dispatch({ type: 'select', selection: { type: 'zone', id: plan.zone.nodeId } });
-          map?.flyTo(plan.zone.at, { zoom: 16, pitch: 35, duration: FRAME_MS, padding });
-          return t(plan.zone.kind === 'outlet' ? 'jury.s6.outlet' : 'jury.s6', { volume: fmtNum(plan.zone.volume), label: plan.zone.label });
+          if (plan.zone) {
+            u.setHighlight(plan.zone.nodeId);
+            dispatch({ type: 'select', selection: { type: 'zone', id: plan.zone.nodeId } });
+            map?.flyTo(plan.zone.at, { zoom: 16, pitch: 35, duration: FRAME_MS, padding });
+          }
+          return zoneCaption(t, plan.facts);
         case 6:
           u.setTab('recs');
           u.setShowRecs(true);
           if (plan.zone) u.setHighlight(plan.zone.nodeId);
-          // The "clean" marker sits on the clogged aryk: frame it together with the zone.
-          map?.fitPoints([...plan.edgeCoords, ...plan.path, ...(plan.zone ? [plan.zone.at] : [])], { duration: FRAME_MS, padding });
+          // The "clean" markers sit on the clogged aryks: frame them together with their zones.
+          map?.fitPoints(plan.allPoints, { duration: FRAME_MS, padding });
           return t('jury.s7');
         case 7:
           dispatch({ type: 'select', selection: null });

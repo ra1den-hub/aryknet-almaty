@@ -8,13 +8,20 @@ interface HtmlMarkerProps {
   map: MapLibreMap;
   lngLat: LonLat;
   className?: string;
+  /** Class of MapLibre's own marker element (stacking among the markers). */
+  hostClassName?: string;
   anchor?: PositionAnchor;
   rotation?: number;
   children: ReactNode;
 }
 
-export function HtmlMarker({ map, lngLat, className, anchor = 'center', rotation, children }: HtmlMarkerProps) {
-  const [element] = useState(() => document.createElement('div'));
+export function HtmlMarker({ map, lngLat, className, hostClassName, anchor = 'center', rotation, children }: HtmlMarkerProps) {
+  const [element] = useState(() => {
+    const host = document.createElement('div');
+    // MapLibre adds its own classes to the element and keeps this one
+    if (hostClassName) host.className = hostClassName;
+    return host;
+  });
   const [marker] = useState(
     () =>
       new Marker({ element, anchor, rotationAlignment: rotation === undefined ? 'viewport' : 'map' }).setLngLat(

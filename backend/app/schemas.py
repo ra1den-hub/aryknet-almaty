@@ -20,6 +20,9 @@ Rain = Annotated[float, Field(ge=0, le=RAIN_MAX_MM_H, allow_inf_nan=False, stric
 Duration = Annotated[float, Field(ge=DURATION_MIN_MIN, le=DURATION_MAX_MIN, allow_inf_nan=False, strict=True)]
 Clog = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False, strict=True)]
 EdgeId = Annotated[str, Field(min_length=1, max_length=64)]
+# An area id as data/areas.json spells them. The value is checked against the loaded areas and never
+# becomes part of a file path (architecture §18.7).
+AreaId = Annotated[str, Field(min_length=1, max_length=32, pattern=r"^[a-z][a-z0-9_]*$", strict=True)]
 
 
 class SimulateRequest(BaseModel):
@@ -30,6 +33,8 @@ class SimulateRequest(BaseModel):
     rain_mm_h: Rain = Field(description="Rain intensity, mm/h, 0..200")
     duration_min: Duration = Field(description="Rain duration, minutes, 1..1440")
     clog: dict[EdgeId, Clog] = Field(default_factory=dict, description="edge_id -> k_clog 0..1, overrides the graph")
+    area: AreaId | None = Field(default=None,
+                                description="built area id (GET /health `areas`); default: the default area")
 
 
 class EdgeResult(BaseModel):
@@ -118,15 +123,46 @@ class SimulateResponse(BaseModel):
 class HealthResponse(BaseModel):
     status: Literal["ok"]
     model_version: str
-    area: str
+    area: str = Field(description="default area id")
+    areas: list[str] = Field(description="built areas in data/areas.json order (= photo attachment priority)")
 
 
 class GraphStateResponse(BaseModel):
-    graph: dict[str, Any] = Field(description="data/aryk_graph.geojson as is")
+    graph: dict[str, Any] = Field(description="data/areas/<area>/aryk_graph.geojson as is")
     params: dict[str, Any] = Field(description="data/model_params.json as is")
-    scenarios: list[dict[str, Any]] = Field(description="data/scenarios.json as is")
+    scenarios: list[dict[str, Any]] = Field(description="data/areas/<area>/scenarios.json as is")
 
 
 class StageTwoStub(BaseModel):
     detail: str
     stage: Literal[2]
+
+
+# ------------------------------------------------------------------ POST /analyze-photo (stage 2)
+
+
+class PhotoLocation(BaseModel):
+    area: str | None = Field(description="area whose aryk the photo is tied to; null outside every built area")
+    in_area: bool = Field(description="true: inside the frame of a built area and within ~40 m of its aryk")
+    in_pilot: bool = Field(deprecated=True,
+                           description="deprecated, kept for one release: area == \"pilot\". Read `area`")
+    edge_id: str | None = Field(description="nearest aryk of that area's graph when in_area, else null")
+    street: str | None
+    distance_m: float | None = Field(description="distance to that aryk polyline, metres, when in_area")
+
+
+class PhotoAnalysisResponse(BaseModel):
+    is_aryk: bool
+    verdict: Literal["clean", "flooded", "repair", "ok", "not_aryk"] = Field(
+        description="main verdict computed by the server: flooded > repair > clean > ok; not_aryk")
+    verdicts: list[Literal["clean", "flooded", "repair", "ok", "not_aryk"]] = Field(
+        description="every verdict whose rule fired, in priority order")
+    classes: list[Literal["leaves", "litter", "silt_water", "snow_ice", "construction", "broken_lining",
+                          "culvert_inlet", "overflow"]]
+    k_clog: float = Field(ge=0, le=1, description="blocked share of the channel cross-section; 0 if not an aryk")
+    culvert_narrowed: bool = Field(description="a culvert inlet is visible and clearly narrowed (repair rule)")
+    confidence: Literal["low", "medium", "high"]
+    explanation: str = Field(max_length=240, description="one or two sentences in Russian, from the model")
+    location: PhotoLocation | None = Field(description="null when lat/lon were not sent")
+    model: str = Field(description="model that answered (a server-side fallback model if Opus declined)")
+    source: Literal["ai"]

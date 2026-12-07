@@ -3,6 +3,9 @@
   "areas": {
     "pilot": {
       "title_ru": "Пилот: Назарбаева — Достык, Сатпаева — Кабанбай батыра",
+      "title_kk": "Пилот: Назарбаев — Достық, Қаныш Сәтбаев — Қабанбай батыр",
+      "title_short_ru": "Центр Алматы (пилот)",
+      "title_short_kk": "Алматы орталығы (пилот)",
       "south_street": "Сатпаева",
       "north_street": "Кабанбай батыра",
       "west_street": "Назарбаева",
@@ -24,6 +27,30 @@
         "se": [76.95738, 43.23937]
       },
       "bbox": [76.9478, 43.2383, 76.9578, 43.2435]
+    },
+    "almaly": {
+      "title_ru": "Алмалинский район",
+      "title_kk": "Алмалы ауданы",
+      "boundary": { "osm_relation": 3072807, "simplify_m": 5 },
+      "north_street": "Райымбека",
+      "north_street_aliases": ["Раимбека"],
+      "margin_m": 40,
+      "bbox": [76.8632, 43.2327, 76.9488, 43.2709],
+      "overpass_tiles": [2, 2],
+      "buildings": false,
+      "simplify_m": 1,
+      "size_budget": { "bytes": 1500000, "gzip_bytes": 220000 },
+      "drains": {
+        "boundary": { "edge_m": 60 },
+        "river": { "waterways": ["river"], "snap_m": 25, "valley_m": 150, "capacity_lps": 100000 },
+        "collector": {
+          "street_classes": ["primary", "secondary"],
+          "min_angle_deg": 45,
+          "min_length_m": 1000,
+          "inlet_fraction": 1,
+          "capacity_lps": { "narrow": 125, "medium": 250, "wide": 375 }
+        }
+      }
     }
   }
 }

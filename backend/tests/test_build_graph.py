@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from app.paths import DATA_DIR, GRAPH_FILE, PARAMS_FILE
+from app.paths import AREAS_FILE, BUILDINGS_FILE, GRAPH_FILE, PARAMS_FILE, STREETS_FILE
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "build_graph.py"
@@ -111,21 +111,21 @@ def test_committed_graph_format(graph):
 
 
 def test_streets_file_has_river(graph):
-    streets = json.loads((DATA_DIR / "streets.geojson").read_text(encoding="utf-8"))
+    streets = json.loads(STREETS_FILE.read_text(encoding="utf-8"))
     kinds = {f["properties"]["kind"] for f in streets["features"]}
     assert kinds == {"street", "river"}
 
 
 def _cached_queries(bg) -> bool:
     """True when every Overpass answer the pilot build needs is in scripts/.cache."""
-    areas = json.loads((DATA_DIR / "areas.json").read_text(encoding="utf-8"))
+    areas = json.loads(AREAS_FILE.read_text(encoding="utf-8"))
     b = bg.Builder("pilot", areas, json.loads(PARAMS_FILE.read_text(encoding="utf-8")), offline=True)
     return all(bg._cache_path("overpass", q).exists() for q in (b.query(), b.buildings_query()))
 
 
 @pytest.fixture(scope="module")
 def buildings():
-    return json.loads((DATA_DIR / "buildings.geojson").read_text(encoding="utf-8"))
+    return json.loads(BUILDINGS_FILE.read_text(encoding="utf-8"))
 
 
 def _rings(geom):
@@ -201,5 +201,126 @@ def test_offline_rebuild_is_byte_identical(bg, tmp_path):
     subprocess.run([sys.executable, str(SCRIPT), "--area", "pilot", "--offline", "--out", str(out),
                     "--streets-out", str(sout), "--buildings-out", str(bout)], check=True, capture_output=True)
     assert out.read_bytes() == GRAPH_FILE.read_bytes()
-    assert sout.read_bytes() == (DATA_DIR / "streets.geojson").read_bytes()
-    assert bout.read_bytes() == (DATA_DIR / "buildings.geojson").read_bytes()
+    assert sout.read_bytes() == STREETS_FILE.read_bytes()
+    assert bout.read_bytes() == BUILDINGS_FILE.read_bytes()
+
+
+# ------------------------------------------------------------------ district: Almaly (architecture §18)
+
+ALMALY = AREAS_FILE.parent / "areas" / "almaly"
+
+
+@pytest.fixture(scope="module")
+def almaly():
+    return json.loads((ALMALY / "aryk_graph.geojson").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def almaly_cfg():
+    return json.loads(AREAS_FILE.read_text(encoding="utf-8"))["areas"]["almaly"]
+
+
+def _xy(lon, lat, lat0=43.25):
+    return ((lon - 76.9) * math.radians(1) * 6371008.8 * math.cos(math.radians(lat0)),
+            (lat - lat0) * math.radians(1) * 6371008.8)
+
+
+def test_merge_overpass_dedupes_and_keeps_earliest_base(bg):
+    a = {"osm3s": {"timestamp_osm_base": "2026-12-07T10:00:00Z"},
+         "elements": [{"type": "way", "id": 2}, {"type": "way", "id": 1}]}
+    b = {"osm3s": {"timestamp_osm_base": "2026-12-07T09:00:00Z"},
+         "elements": [{"type": "way", "id": 1}, {"type": "node", "id": 1}]}
+    m = bg.merge_overpass([a, b])
+    assert m["osm3s"]["timestamp_osm_base"] == "2026-12-07T09:00:00Z"
+    assert [(e["type"], e["id"]) for e in m["elements"]] == [("node", 1), ("way", 1), ("way", 2)]
+
+
+def test_simplify_keeps_ends_and_shape(bg):
+    pts = [(0.0, 0.0), (5.0, 0.4), (10.0, 0.0), (10.0, 10.0)]
+    assert bg.simplify(pts, 1.0) == [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]
+    assert bg.simplify(pts, 0.1) == pts
+    assert bg.simplify(pts, 0) == pts
+
+
+def test_almaly_graph_passes_self_check(bg, almaly, params, almaly_cfg):
+    summary = bg.self_check(almaly)
+    meta = almaly["meta"]
+    assert meta["area"] == "almaly" and meta["elevation_source"] == "srtm30m"
+    assert 17.5e6 < meta["area_m2"] < 18.5e6  # relation 3072807, ~18 km²
+    assert summary["nodes"] >= 400
+    kinds = summary["outlets_by_kind"]
+    assert kinds["boundary"] >= 20 and kinds["river"] >= 5 and kinds["collector"] >= 20
+    assert summary["sinks"] == []  # no SRTM lowland deeper than pit_min_depth_m is left (manual review)
+    share = almaly_cfg.get("catchment_share", params["build"]["catchment"]["share"])
+    assert summary["catchment_sum_m2"] == pytest.approx(meta["area_m2"] * share, rel=1e-5)
+
+
+def test_almaly_size_budget(almaly_cfg):
+    import gzip
+
+    raw = (ALMALY / "aryk_graph.geojson").read_bytes()
+    budget = almaly_cfg["size_budget"]
+    assert len(raw) <= budget["bytes"] <= 1_500_000
+    assert len(gzip.compress(raw, 9)) <= budget["gzip_bytes"] <= 220_000
+    assert not (ALMALY / "buildings.geojson").exists()  # buildings come from the online basemap only
+
+
+def test_almaly_drains(almaly, almaly_cfg):
+    nodes = {f["properties"]["id"]: f for f in almaly["features"] if f["properties"]["kind"] == "node"}
+    aryks = [f["properties"] for f in almaly["features"] if f["properties"]["kind"] == "aryk"]
+    leaving = {a["from"] for a in aryks}
+    rivers = json.loads((ALMALY / "streets.geojson").read_text(encoding="utf-8"))
+    assert {f["properties"]["kind"] for f in rivers["features"]} == {"river"}
+    lines = [[_xy(*c) for c in f["geometry"]["coordinates"]] for f in rivers["features"]
+             if f["properties"]["waterway"] == "river"]
+    drains = almaly_cfg["drains"]
+    collector_streets = set()
+    for nid, f in nodes.items():
+        p = f["properties"]
+        kind = p.get("outlet_kind")
+        assert (kind is not None) == p["is_outlet"]
+        if kind == "river":
+            assert p["surface_to"] is None and nid not in leaving and p["inlet_fraction"] == 1
+            assert p["source"] == "osm" and "р. " in p["label"]
+            limit = drains["river"]["snap_m"] if p["river_link"] == "bridge" else drains["river"]["valley_m"]
+            pt = _xy(*f["geometry"]["coordinates"])
+            d = min(math.dist(pt, (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])))
+                    for line in lines for a, b in zip(line, line[1:]) for t in (i / 20 for i in range(21)))
+            assert d <= limit + 2, (nid, d)
+        elif kind == "collector":
+            assert p["surface_to"] is not None and p["source"] == "generated"
+            assert p["inlet_fraction"] == drains["collector"]["inlet_fraction"]
+            collector_streets.update(p["streets"])
+        elif kind == "boundary":
+            assert p["surface_to"] is None
+            assert p.get("assumed_capacity_lps", 0) <= p["outlet_capacity_lps"]
+    # the assumed collector streets come out of OSM: Толе би, Гоголя, Макатаева (architecture §18.2)
+    assert {"Толе би", "Гоголя", "Мукагали Макатаева"} <= collector_streets
+    north = [f["properties"] for f in nodes.values() if "Райымбека" in f["properties"]["streets"]]
+    assert north and all(p["is_outlet"] for p in north)
+
+
+def test_almaly_boundary_file(almaly):
+    fc = json.loads((ALMALY / "boundary.geojson").read_text(encoding="utf-8"))
+    assert fc["meta"]["osm_relation"] == 3072807 and "ODbL" in fc["meta"]["attribution"]
+    (feat,) = fc["features"]
+    ring = feat["geometry"]["coordinates"][0]
+    assert feat["geometry"]["type"] == "Polygon" and ring[0] == ring[-1] and len(ring) >= 20
+    assert [[round(c, 6) for c in p] for p in ring[:-1]] == almaly["meta"]["frame"]
+
+
+def _almaly_cached(bg) -> bool:
+    areas = json.loads(AREAS_FILE.read_text(encoding="utf-8"))
+    b = bg.Builder("almaly", areas, json.loads(PARAMS_FILE.read_text(encoding="utf-8")), offline=True)
+    return all(bg._cache_path("overpass", q).exists() for q in [*b.tile_queries(), b.boundary_query()])
+
+
+def test_almaly_offline_rebuild_is_byte_identical(bg, tmp_path):
+    if not _almaly_cached(bg):
+        pytest.skip("no raw-data cache (scripts/.cache): run build_graph.py --area almaly once with network")
+    out, sout, bout = tmp_path / "g.geojson", tmp_path / "s.geojson", tmp_path / "b.geojson"
+    subprocess.run([sys.executable, str(SCRIPT), "--area", "almaly", "--offline", "--out", str(out),
+                    "--streets-out", str(sout), "--boundary-out", str(bout)], check=True, capture_output=True)
+    assert out.read_bytes() == (ALMALY / "aryk_graph.geojson").read_bytes()
+    assert sout.read_bytes() == (ALMALY / "streets.geojson").read_bytes()
+    assert bout.read_bytes() == (ALMALY / "boundary.geojson").read_bytes()

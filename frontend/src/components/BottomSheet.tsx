@@ -2,12 +2,13 @@
  * Mobile bottom sheet (DESIGN.md §3.4): peek / half / full, dragged by the handle with
  * `transform: translateY`, released to the nearest snap (fast flicks go with the gesture).
  */
-import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { useI18n } from '../i18n/i18n';
 
 export type SheetSnap = 'peek' | 'half' | 'full';
 
-const PEEK_PX = 132;
+/** Height of the folded sheet; also reserved by the map page shell before the sheet exists. */
+export const PEEK_PX = 132;
 const HALF_VH = 0.52;
 const FULL_GAP_PX = 64;
 const FLICK_PX_PER_MS = 0.5;
@@ -46,7 +47,9 @@ export function BottomSheet({ snap, onSnap, peek, children }: BottomSheetProps) 
 
   const offsetFor = useCallback((s: SheetSnap) => fullH - snapHeight(s, vh), [fullH, vh]);
 
-  useEffect(() => {
+  // Layout effect: the first position is set before the first paint, so the sheet does not slide
+  // down from fully open when the page mounts (it is on screen while the map is still loading).
+  useLayoutEffect(() => {
     const el = sheetRef.current;
     if (!el || drag.current) return;
     el.style.transform = `translateY(${offsetFor(snap)}px)`;

@@ -26,7 +26,7 @@
     },
     "pipe_capacity_lps": { "narrow": 150, "medium": 320, "wide": 650 },
     "outlet": { "min_lps": 100, "continuation_search_m": 300 },
-    "elevation": { "residual_weight": 0.5, "pit_min_depth_m": 0.5, "fallback_slope": 0.02 },
+    "elevation": { "residual_weight": 0.5, "pit_min_depth_m": 3.0, "fallback_slope": 0.02 },
     "geometry": { "node_merge_m": 25, "side_offset_m": 7, "osm_snap_m": 20 }
   }
 }

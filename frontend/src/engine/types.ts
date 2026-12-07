@@ -10,6 +10,13 @@ export type WidthClass = 'narrow' | 'medium' | 'wide';
 export type ArykType = 'open' | 'pipe' | 'concreted';
 export type ArykSource = 'osm' | 'generated';
 export type ArykSide = 'left' | 'right';
+/**
+ * Where an outlet sends the water it takes (architecture §18.4). `boundary`: aryks continue beyond
+ * the area (the pilot's only kind); `river`: a bridge or a river bank (OSM data); `collector`: an
+ * assumed street drain that passes its overflow further down the street.
+ */
+export type OutletKind = 'boundary' | 'river' | 'collector';
+export const OUTLET_KINDS: readonly OutletKind[] = ['boundary', 'river', 'collector'];
 
 export interface NodeProps {
   kind: 'node';
@@ -25,6 +32,18 @@ export interface NodeProps {
   outlet_capacity_lps: number;
   is_sink: boolean;
   surface_to: string | null;
+  /** Share of the street flow taken into the node (§18.4); null: `runtime.inlet_fraction`. */
+  inlet_fraction: number | null;
+  /** Kind of an outlet; null for other nodes. An outlet without the field is `boundary`. */
+  outlet_kind: OutletKind | null;
+  /** Part of a boundary outlet's capacity that is an assumed street drain; 0 when absent. */
+  assumed_capacity_lps: number;
+  /** River name of a `river` outlet (UI only). */
+  river?: string;
+  /** `bridge` or `valley` for a `river` outlet (UI only). */
+  river_link?: string;
+  /** `osm` (river outlets) or `generated` (assumed drains); absent in the pilot. */
+  source?: ArykSource;
 }
 
 export interface ArykProps {
@@ -193,4 +212,21 @@ export interface SimResult {
 
 export interface RunResult extends SimResult {
   recommendations: Recommendation[];
+}
+
+/** Volumes of `drainBreakdown`, m³ over the run. `street` = `street_sink` + `street_boundary`. */
+export interface DrainVolumes {
+  river: number;
+  collector: number;
+  boundary: number;
+  street: number;
+  street_sink: number;
+  street_boundary: number;
+}
+
+/** Where the runoff of a run went (architecture §18.4/§18.5); shares are of `runoff_m3`. */
+export interface DrainBreakdown {
+  runoff_m3: number;
+  m3: DrainVolumes;
+  share: DrainVolumes;
 }

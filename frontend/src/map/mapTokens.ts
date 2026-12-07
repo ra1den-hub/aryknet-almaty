@@ -9,7 +9,9 @@ const FALLBACK = {
   '--bg-2': '#12263F',
   '--line-control': '#4F78A8',
   '--text-1': '#E8F1FA',
+  '--text-2': '#A3B8CF',
   '--text-3': '#7F97B3',
+  '--ink': '#04121F',
   '--water': '#22D3FF',
   '--water-dim': '#2B9BD9',
   '--water-idle': '#2A5B85',
@@ -44,9 +46,40 @@ export function loadStopColors(t: MapTokens): string[] {
   return [t['--water-idle'], t['--water-dim'], t['--water'], t['--warn'], t['--flood']];
 }
 
+/** Status thresholds of the same stops: "high" from 60 %, "at the limit" from 85 %, "over" from 100 %. */
+export const LOAD_LEVEL = { high: LOAD_STOPS[2], limit: LOAD_STOPS[3], over: LOAD_STOPS[4] } as const;
+
+function hexRgb(hex: string): [number, number, number] | null {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  const n = parseInt(m[1] as string, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/**
+ * The map's line colour for a load (the `interpolate` of style.ts, linear in RGB between the
+ * same stops), for HTML that must match the map exactly: the segment card's load.
+ */
+export function loadColorAt(load: number, t: MapTokens): string {
+  const colors = loadStopColors(t);
+  const stops: readonly number[] = LOAD_STOPS;
+  const stop = (k: number): number => stops[k] ?? 0;
+  const x = Math.min(stop(stops.length - 1), Math.max(stop(0), load));
+  let i = 1;
+  while (i < stops.length - 1 && x > stop(i)) i++;
+  const lo = stop(i - 1);
+  const hi = stop(i);
+  const a = hexRgb(colors[i - 1] as string);
+  const b = hexRgb(colors[i] as string);
+  if (!a || !b) return (x - lo) / (hi - lo) < 0.5 ? (colors[i - 1] as string) : (colors[i] as string);
+  const f = hi > lo ? (x - lo) / (hi - lo) : 1;
+  const mix = a.map((c, k) => Math.round(c + ((b[k] as number) - c) * f));
+  return `rgb(${mix.join(' ')})`;
+}
+
 /** Piecewise colour for canvas drawing (particles): same stops, no interpolation needed there. */
 export function particleColor(load: number, t: MapTokens): string {
-  if (load >= 1) return t['--flood'];
-  if (load >= 0.85) return t['--warn'];
+  if (load >= LOAD_LEVEL.over) return t['--flood'];
+  if (load >= LOAD_LEVEL.limit) return t['--warn'];
   return t['--water'];
 }

@@ -44,3 +44,29 @@ export function growBBox([w, s, e, n]: BBox, m: number): BBox {
   const dLon = m / (M_PER_DEG_LAT * Math.cos(toRad((s + n) / 2)));
   return [w - dLon, s - dLat, e + dLon, n + dLat];
 }
+
+/** Distance in metres from `p` to the segment a–b (local equirectangular projection around `p`). */
+export function segmentDistanceM(p: LonLat, a: LonLat, b: LonLat): number {
+  const kx = M_PER_DEG_LAT * Math.cos(toRad(p[1]));
+  const ax = (a[0] - p[0]) * kx;
+  const ay = (a[1] - p[1]) * M_PER_DEG_LAT;
+  const dx = (b[0] - p[0]) * kx - ax;
+  const dy = (b[1] - p[1]) * M_PER_DEG_LAT - ay;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 > 0 ? Math.min(1, Math.max(0, -(ax * dx + ay * dy) / len2)) : 0;
+  return Math.hypot(ax + t * dx, ay + t * dy);
+}
+
+/** Distance in metres from `p` to a polyline or closed ring. */
+export function polylineDistanceM(line: readonly LonLat[], p: LonLat): number {
+  let best = Infinity;
+  for (let i = 1; i < line.length; i++) best = Math.min(best, segmentDistanceM(p, line[i - 1] as LonLat, line[i] as LonLat));
+  return best;
+}
+
+/** Length of a polyline, m. */
+export function lineLengthM(coords: readonly LonLat[]): number {
+  let sum = 0;
+  for (let i = 1; i < coords.length; i++) sum += meters(coords[i - 1] as LonLat, coords[i] as LonLat);
+  return sum;
+}
