@@ -126,8 +126,8 @@ def test_body_size_limit(client):
     assert r.status_code == 413
 
 
-@pytest.mark.parametrize("path,detail", [("/analyze-photo", "TODO этап 2: YOLO → k_clog"),
-                                         ("/chat", "TODO этап 2: Claude tool use")])
+# /analyze-photo is implemented (tests/test_photo.py); /chat stays a stub.
+@pytest.mark.parametrize("path,detail", [("/chat", "TODO этап 2: Claude tool use")])
 def test_stage_two_stubs(client, path, detail):
     r = client.post(path, json={"message": "привет"})
     assert r.status_code == 501
@@ -140,8 +140,7 @@ def test_stubs_do_not_read_body():
     # The handlers take no parameters, so FastAPI never parses or stores the request body.
     from app import main
 
-    for fn in (main.analyze_photo, main.chat):
-        assert fn.__code__.co_argcount == 0
+    assert main.chat.__code__.co_argcount == 0
 
 
 def test_cors_allowed_origin(client):
@@ -225,7 +224,7 @@ def test_body_limit_rejects_bad_content_length(client):
     assert r.status_code == 413
 
 
-@pytest.mark.parametrize("path", ["/analyze-photo", "/chat"])
+@pytest.mark.parametrize("path", ["/chat"])
 def test_stubs_still_501_with_large_chunked_body(client, path):
     r = client.post(path, content=_chunked(b"\0" * (300 * 1024)),
                     headers={"Content-Type": "application/octet-stream"})

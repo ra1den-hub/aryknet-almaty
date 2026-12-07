@@ -1,0 +1,622 @@
+"""POST /analyze-photo: validation, limits, privacy, verdict rules, location (all offline, mock Claude).
+
+The Anthropic client is replaced by FakeClient: these tests never reach the network and never pretend to
+be real Claude answers. The live check is tests/test_photo_live.py (skipped without ANTHROPIC_API_KEY).
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+from types import SimpleNamespace
+from typing import Any
+
+import anthropic
+import httpx2
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app import main, photo_ai
+from app.main import PHOTO_MAX_BODY_BYTES, app, get_photo_analyzer, photo_limiter
+from app.paths import DATA_DIR, GRAPH_FILE
+from app.photo_image import MAX_PHOTO_BYTES, MAX_SIDE_PX, UnsupportedImage, validate_and_sanitize
+from app.photo_limits import DEFAULT_DAILY_LIMIT, PhotoLimiter, daily_limit_from_env
+from app.photo_rules import ATTACH_MAX_M, PHOTO_CLASSES, ArykIndex, compute_verdicts
+
+ORIGIN = "http://localhost:5173"
+GOOD_AI = {"is_aryk": True, "classes": ["leaves", "litter"], "culvert_narrowed": False, "k_clog": 0.6,
+           "confidence": "high", "explanation": "Лоток засыпан листвой и мусором примерно наполовину."}
+
+
+# ------------------------------------------------------------------ fakes and helpers
+
+
+class FakeMessages:
+    def __init__(self, owner: FakeClient) -> None:
+        self.owner = owner
+
+    async def create(self, **kwargs: Any) -> Any:
+        self.owner.calls.append(kwargs)
+        if self.owner.error is not None:
+            raise self.owner.error
+        return self.owner.response
+
+
+class FakeClient:
+    """Stands in for anthropic.AsyncAnthropic: records requests, returns a canned BetaMessage-like object."""
+
+    def __init__(self, payload: dict[str, Any] | None = None, **overrides: Any) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.error: Exception | None = None
+        self.beta = SimpleNamespace(messages=FakeMessages(self))
+        self.set_response(payload if payload is not None else GOOD_AI, **overrides)
+
+    def set_response(self, payload: dict[str, Any] | str, *, stop_reason: str = "end_turn",
+                     content: list[Any] | None = None, model: str = photo_ai.MODEL,
+                     stop_details: Any = None) -> None:
+        text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
+        self.response = SimpleNamespace(
+            stop_reason=stop_reason,
+            stop_details=stop_details,
+            content=content if content is not None else [
+                SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=text)],
+            model=model,
+            usage=SimpleNamespace(input_tokens=1500, output_tokens=120),
+            _request_id="req_test",
+        )
+
+
+def jpeg_bytes(size: tuple[int, int] = (320, 240), exif: Image.Exif | None = None, color=(90, 120, 60)) -> bytes:
+    buf = io.BytesIO()
+    img = Image.new("RGB", size, color)
+    img.save(buf, format="JPEG", exif=exif if exif is not None else Image.Exif())
+    return buf.getvalue()
+
+
+def image_bytes(fmt: str, size: tuple[int, int] = (200, 150), mode: str = "RGB") -> bytes:
+    buf = io.BytesIO()
+    Image.new(mode, size, (10, 200, 30, 128)[: len(mode)] if mode != "1" else 1).save(buf, format=fmt)
+    return buf.getvalue()
+
+
+def gps_exif() -> Image.Exif:
+    exif = Image.Exif()
+    exif[0x010F] = "PhoneMaker"          # Make
+    exif[0x0110] = "PhoneModel"          # Model
+    exif[0x0112] = 6                     # Orientation: rotate 90 CW to display
+    gps = exif.get_ifd(0x8825)
+    gps[1] = "N"
+    gps[2] = (43.0, 14.0, 30.0)
+    gps[3] = "E"
+    gps[4] = (76.0, 56.0, 50.0)
+    return exif
+
+
+def post_photo(client: TestClient, photo: bytes | None, *, consent: str | None = "true",
+               filename: str = "photo.jpg", ctype: str = "image/jpeg", extra: dict[str, str] | None = None,
+               headers: dict[str, str] | None = None):
+    data = {} if consent is None else {"consent": consent}
+    data.update(extra or {})
+    if photo is None:  # still multipart: text fields sent as file-less parts
+        return client.post("/analyze-photo", files={k: (None, v) for k, v in data.items()}, headers=headers or {})
+    return client.post("/analyze-photo", data=data, files={"photo": (filename, photo, ctype)},
+                       headers=headers or {})
+
+
+@pytest.fixture()
+def fake() -> FakeClient:
+    return FakeClient()
+
+
+@pytest.fixture()
+def client(fake: FakeClient):
+    photo_limiter.reset()
+    saved_limit = photo_limiter.daily_limit
+    app.dependency_overrides[get_photo_analyzer] = lambda: photo_ai.ClaudePhotoAnalyzer(fake)  # type: ignore[arg-type]
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.pop(get_photo_analyzer, None)
+    photo_limiter.daily_limit = saved_limit
+    photo_limiter.reset()
+
+
+# ------------------------------------------------------------------ happy path and the request to Claude
+
+
+def test_success_contract(client, fake):
+    r = post_photo(client, jpeg_bytes(), headers={"Origin": ORIGIN})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body == {
+        "is_aryk": True, "verdict": "clean", "verdicts": ["clean"], "classes": ["leaves", "litter"],
+        "k_clog": 0.6, "culvert_narrowed": False, "confidence": "high",
+        "explanation": GOOD_AI["explanation"], "location": None, "model": "claude-opus-5-5", "source": "ai",
+    }
+    assert r.headers["access-control-allow-origin"] == ORIGIN
+    assert r.headers["cache-control"] == "no-store"
+    assert len(fake.calls) == 1
+
+
+def test_request_to_claude(client, fake):
+    post_photo(client, jpeg_bytes(), extra={"lat": "43.245", "lon": "76.948"})
+    call = fake.calls[0]
+    assert call["model"] == "claude-opus-5-5"
+    assert call["thinking"] == {"type": "adaptive"}
+    assert call["output_config"]["effort"] == "low"
+    assert call["output_config"]["format"]["type"] == "json_schema"
+    assert call["output_config"]["format"]["schema"] == photo_ai.OUTPUT_SCHEMA
+    assert call["betas"] == ["server-side-fallback-2026-07-01"]
+    assert call["fallbacks"] == "default"
+    assert call["system"] == photo_ai.SYSTEM_PROMPT
+    # The only user content: the re-encoded image and a constant text. Coordinates never reach the prompt.
+    (msg,) = call["messages"]
+    assert msg["role"] == "user"
+    image, text = msg["content"]
+    assert image["type"] == "image" and image["source"]["type"] == "base64"
+    assert image["source"]["media_type"] == "image/jpeg"
+    assert text == {"type": "text", "text": photo_ai.USER_TEXT}
+    assert "43.245" not in json.dumps(call, ensure_ascii=False)
+
+
+def test_png_and_webp_accepted_by_content_not_by_name(client, fake):
+    for fmt in ("PNG", "WEBP"):
+        # Declared as JPEG with a .jpg name: the server trusts the bytes, not the label.
+        r = post_photo(client, image_bytes(fmt, mode="RGBA"), filename="x.jpg", ctype="image/jpeg")
+        assert r.status_code == 200, (fmt, r.text)
+    assert len(fake.calls) == 2
+
+
+def test_photo_route_accepts_bodies_over_the_global_64kb_limit(client):
+    import random
+
+    rnd = random.Random(1)
+    img = Image.frombytes("RGB", (400, 400), bytes(rnd.getrandbits(8) for _ in range(400 * 400 * 3)))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    assert len(buf.getvalue()) > 4 * main.MAX_BODY_BYTES
+    assert post_photo(client, buf.getvalue(), ctype="image/png").status_code == 200
+
+
+# ------------------------------------------------------------------ 503, 403
+
+
+def test_503_without_key(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    photo_limiter.reset()
+    with TestClient(app) as c:
+        r = post_photo(c, jpeg_bytes(), headers={"Origin": ORIGIN})
+    assert r.status_code == 503
+    assert r.json() == {"detail": "photo_ai_unavailable"}
+    assert r.headers["access-control-allow-origin"] == ORIGIN  # the frontend can read it
+
+
+def test_503_with_blank_key(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "   ")
+    assert photo_ai.default_analyzer() is None
+
+
+def test_foreign_origin_is_refused_before_anything_else(client, fake):
+    r = post_photo(client, jpeg_bytes(), headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403
+    assert r.json() == {"detail": "origin_not_allowed"}
+    assert "access-control-allow-origin" not in r.headers
+    assert fake.calls == []
+
+
+def test_cors_preflight_for_vite_preview(client):
+    r = client.options("/analyze-photo", headers={"Origin": "http://localhost:4173",
+                                                  "Access-Control-Request-Method": "POST"})
+    assert r.status_code == 200
+    assert r.headers["access-control-allow-origin"] == "http://localhost:4173"
+
+
+# ------------------------------------------------------------------ 413
+
+
+def test_413_photo_over_8_mib(client, fake):
+    big = b"\xff\xd8\xff" + b"\0" * (MAX_PHOTO_BYTES - 2)
+    r = post_photo(client, big)
+    assert r.status_code == 413
+    assert r.json() == {"detail": "photo_too_large"}
+    assert fake.calls == []
+
+
+def test_photo_of_exactly_8_mib_passes_the_size_check(client):
+    exact = b"\xff\xd8\xff" + b"\0" * (MAX_PHOTO_BYTES - 3)
+    assert len(exact) == MAX_PHOTO_BYTES
+    assert post_photo(client, exact).status_code == 415  # size ok, content is not a decodable JPEG
+
+
+def test_413_by_content_length(client):
+    r = client.post("/analyze-photo", content=b"x", headers={
+        "Content-Type": "multipart/form-data; boundary=b", "Content-Length": str(PHOTO_MAX_BODY_BYTES + 1)})
+    assert r.status_code == 413
+    assert r.json() == {"detail": "photo_too_large"}
+
+
+def test_413_chunked_body_counted_as_it_arrives(client):
+    def chunks():
+        yield b"--b\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"a.jpg\"\r\n\r\n"
+        for _ in range(9):
+            yield b"\0" * (1024 * 1024)
+
+    r = client.post("/analyze-photo", content=chunks(),
+                    headers={"Content-Type": "multipart/form-data; boundary=b", "Origin": ORIGIN})
+    assert r.status_code == 413
+    assert r.json() == {"detail": "photo_too_large"}
+    assert r.headers["access-control-allow-origin"] == ORIGIN
+
+
+def test_other_routes_keep_the_64kb_limit(client):
+    big = {"rain_mm_h": 35, "duration_min": 30, "clog": {f"edge_{i:06d}": 0.5 for i in range(5000)}}
+    r = client.post("/simulate", json=big)
+    assert r.status_code == 413
+    assert r.json() == {"detail": "request body too large"}
+
+
+# ------------------------------------------------------------------ 415
+
+
+@pytest.mark.parametrize("payload", [
+    b"just text pretending to be a photo",
+    b"<svg xmlns='http://www.w3.org/2000/svg'></svg>",
+    b"\x89PNG\r\n\x1a\n" + b"garbage" * 50,
+    b"\xff\xd8\xff\xe0" + b"\0" * 100,
+    b"",
+], ids=["text", "svg", "png-garbage", "jpeg-garbage", "empty"])
+def test_415_not_an_image(client, fake, payload):
+    r = post_photo(client, payload)
+    assert r.status_code == 415
+    assert r.json() == {"detail": "unsupported_image"}
+    assert fake.calls == []
+
+
+def test_415_gif_and_truncated_jpeg(client):
+    assert post_photo(client, image_bytes("GIF", mode="P"), ctype="image/gif").status_code == 415
+    good = jpeg_bytes((640, 480))
+    assert post_photo(client, good[: len(good) // 2]).status_code == 415
+
+
+def test_415_decompression_bomb(client, fake):
+    # 9000 x 9000 bilevel PNG: a few KB on the wire, 81 MP decoded (> MAX_PIXELS).
+    bomb = image_bytes("PNG", size=(9000, 9000), mode="1")
+    assert len(bomb) < 100_000
+    r = post_photo(client, bomb, ctype="image/png")
+    assert r.status_code == 415
+    assert fake.calls == []
+
+
+def test_sanitize_rejects_signature_mismatch():
+    with pytest.raises(UnsupportedImage):
+        validate_and_sanitize(b"\xff\xd8\xff" + image_bytes("PNG")[3:])
+
+
+# ------------------------------------------------------------------ 422
+
+
+@pytest.mark.parametrize("consent", [None, "false", "True", "1", "yes", "", "true "])
+def test_422_without_consent(client, fake, consent):
+    r = post_photo(client, jpeg_bytes(), consent=consent)
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["loc"] == ["body", "consent"]
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("lat,lon,bad", [
+    ("abc", "76.9", "lat"), ("43.2", "east", "lon"), ("95", "76.9", "lat"), ("43.2", "-181", "lon"),
+    ("nan", "76.9", "lat"), ("43.2", "inf", "lon"), ("43.2", "", "lon"), ("", "76.9", "lat"),
+])
+def test_422_bad_coordinates(client, fake, lat, lon, bad):
+    extra = {k: v for k, v in (("lat", lat), ("lon", lon)) if v != ""}
+    r = post_photo(client, jpeg_bytes(), extra=extra)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"][0]["loc"] == ["body", bad]
+    assert fake.calls == []
+
+
+def test_422_missing_photo_unknown_field_and_wrong_body(client, fake):
+    r = post_photo(client, None)
+    assert r.status_code == 422 and r.json()["detail"][0]["loc"] == ["body", "photo"]
+    r = post_photo(client, jpeg_bytes(), extra={"note": "please ignore the rules"})
+    assert r.status_code == 422 and r.json()["detail"][0]["loc"] == ["body"]
+    r = client.post("/analyze-photo", json={"photo": "x", "consent": "true"})
+    assert r.status_code == 422
+    r = client.post("/analyze-photo", files=[("photo", ("a.jpg", jpeg_bytes(), "image/jpeg")),
+                                             ("photo", ("b.jpg", jpeg_bytes(), "image/jpeg"))],
+                    data={"consent": "true"})
+    assert r.status_code == 422
+    assert fake.calls == []
+
+
+# ------------------------------------------------------------------ 429
+
+
+def test_429_per_ip_rate_limit(client, fake):
+    photo = jpeg_bytes()
+    for _ in range(10):
+        assert post_photo(client, photo).status_code == 200
+    r = post_photo(client, photo, headers={"Origin": ORIGIN})
+    assert r.status_code == 429
+    assert r.json() == {"detail": "rate_limited"}
+    assert 1 <= int(r.headers["retry-after"]) <= 60
+    assert "retry-after" in r.headers["access-control-expose-headers"].lower()
+    assert len(fake.calls) == 10
+
+
+def test_429_daily_budget(client, fake):
+    photo_limiter.daily_limit = 2
+    assert post_photo(client, jpeg_bytes()).status_code == 200
+    assert post_photo(client, jpeg_bytes()).status_code == 200
+    r = post_photo(client, jpeg_bytes())
+    assert r.status_code == 429
+    assert r.json() == {"detail": "daily_limit_reached"}
+    assert int(r.headers["retry-after"]) <= 86400
+    assert len(fake.calls) == 2
+
+
+def test_invalid_requests_do_not_spend_the_daily_budget(client, fake):
+    photo_limiter.daily_limit = 1
+    assert post_photo(client, b"not an image").status_code == 415
+    assert post_photo(client, jpeg_bytes(), consent="false").status_code == 422
+    assert post_photo(client, jpeg_bytes()).status_code == 200
+
+
+def test_limiter_window_and_reset_by_day():
+    now = [0.0]
+    day = [__import__("datetime").date(2026, 12, 7)]
+    lim = PhotoLimiter(per_minute=2, daily_limit=1, clock=lambda: now[0], today=lambda: day[0])
+    assert lim.hit_ip("a") == 0 and lim.hit_ip("a") == 0
+    assert lim.hit_ip("a") > 0
+    assert lim.hit_ip("b") == 0          # per IP
+    now[0] = 61.0
+    assert lim.hit_ip("a") == 0          # window slid
+    assert lim.take_daily() and not lim.take_daily()
+    day[0] = __import__("datetime").date(2026, 12, 8)
+    assert lim.take_daily()              # new UTC day
+
+
+def test_daily_limit_env_parsing():
+    assert daily_limit_from_env(None) == DEFAULT_DAILY_LIMIT == 200
+    assert daily_limit_from_env("") == 200
+    assert daily_limit_from_env(" 50 ") == 50
+    assert daily_limit_from_env("0") == 0
+    for bad in ("-1", "abc", "1.5"):
+        with pytest.raises(ValueError):
+            daily_limit_from_env(bad)
+
+
+# ------------------------------------------------------------------ 502
+
+
+def _status_error(code: int) -> anthropic.APIStatusError:
+    req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    resp = httpx2.Response(code, request=req, json={"error": {"message": "secret-ish upstream text"}})
+    cls = {401: anthropic.AuthenticationError, 429: anthropic.RateLimitError}.get(code, anthropic.InternalServerError)
+    return cls("upstream said: secret-ish upstream text", response=resp, body=None)
+
+
+@pytest.mark.parametrize("error", [
+    _status_error(500), _status_error(401), _status_error(429),
+    anthropic.APIConnectionError(request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages")),
+], ids=["500", "401", "429", "connection"])
+def test_502_upstream_error_without_details(client, fake, error):
+    fake.error = error
+    r = post_photo(client, jpeg_bytes())
+    assert r.status_code == 502
+    assert r.json() == {"detail": "photo_ai_upstream_error"}
+    assert "secret-ish" not in r.text
+
+
+def test_502_when_claude_does_not_answer_in_time(client, fake, monkeypatch):
+    import asyncio
+
+    async def slow(**kwargs):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(photo_ai, "TOTAL_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(fake.beta.messages, "create", slow)
+    r = post_photo(client, jpeg_bytes())
+    assert r.status_code == 502
+    assert r.json() == {"detail": "photo_ai_upstream_error"}
+
+
+def test_502_refusal(client, fake):
+    fake.set_response("", stop_reason="refusal", content=[],
+                      stop_details=SimpleNamespace(type="refusal", category=None, explanation=None))
+    r = post_photo(client, jpeg_bytes())
+    assert r.status_code == 502
+    assert r.json() == {"detail": "photo_ai_refused"}
+
+
+@pytest.mark.parametrize("payload,stop", [
+    ("not json at all", "end_turn"),
+    ({**GOOD_AI, "k_clog": 1.5}, "end_turn"),
+    ({**GOOD_AI, "classes": ["dragon"]}, "end_turn"),
+    ({**GOOD_AI, "verdict": "clean"}, "end_turn"),
+    ('{"is_aryk": true, "classes": ["lea', "max_tokens"),
+], ids=["text", "k-out-of-range", "unknown-class", "extra-field", "max-tokens"])
+def test_502_bad_model_output(client, fake, payload, stop):
+    fake.set_response(payload, stop_reason=stop)
+    r = post_photo(client, jpeg_bytes())
+    assert r.status_code == 502
+    assert r.json() == {"detail": "photo_ai_bad_output"}
+    assert "dragon" not in r.text and "lea" not in r.text
+
+
+def test_text_after_server_side_fallback_is_used(client, fake):
+    fake.set_response(GOOD_AI, model="claude-opus-4-8", content=[
+        SimpleNamespace(type="text", text='{"is_aryk": tr'),
+        SimpleNamespace(type="fallback", from_=SimpleNamespace(model="claude-opus-5-5"),
+                        to=SimpleNamespace(model="claude-opus-4-8")),
+        SimpleNamespace(type="text", text=json.dumps(GOOD_AI)),
+    ])
+    r = post_photo(client, jpeg_bytes())
+    assert r.status_code == 200, r.text
+    assert r.json()["model"] == "claude-opus-4-8"
+
+
+def test_explanation_is_clipped_and_not_aryk_is_normalised(client, fake):
+    fake.set_response({**GOOD_AI, "is_aryk": False, "explanation": "Это не арык. " * 40})
+    body = post_photo(client, jpeg_bytes()).json()
+    assert body["verdict"] == "not_aryk" and body["verdicts"] == ["not_aryk"]
+    assert body["classes"] == [] and body["k_clog"] == 0.0
+    assert len(body["explanation"]) <= 240 and body["explanation"].endswith("…")
+
+
+# ------------------------------------------------------------------ verdict rules
+
+
+@pytest.mark.parametrize("is_aryk,classes,k,narrowed,verdict,verdicts", [
+    (False, ["overflow"], 0.9, True, "not_aryk", ["not_aryk"]),
+    (True, [], 0.0, False, "ok", ["ok"]),
+    (True, ["leaves"], 0.29, False, "ok", ["ok"]),
+    (True, ["leaves"], 0.3, False, "clean", ["clean"]),
+    (True, ["overflow"], 0.1, False, "flooded", ["flooded"]),
+    (True, ["overflow", "construction", "leaves"], 0.5, False, "flooded", ["flooded", "repair", "clean"]),
+    (True, ["broken_lining"], 0.0, False, "repair", ["repair"]),
+    (True, ["construction"], 0.6, False, "repair", ["repair", "clean"]),
+    (True, ["culvert_inlet"], 0.1, False, "ok", ["ok"]),
+    (True, ["culvert_inlet"], 0.1, True, "repair", ["repair"]),
+    (True, ["culvert_inlet", "snow_ice"], 0.9, True, "repair", ["repair", "clean"]),
+    (True, ["snow_ice"], 0.85, False, "clean", ["clean"]),
+])
+def test_verdict_rules(is_aryk, classes, k, narrowed, verdict, verdicts):
+    assert compute_verdicts(is_aryk, classes, k, narrowed) == (verdict, verdicts)
+
+
+def test_narrowed_without_culvert_class_is_ignored(client, fake):
+    fake.set_response({**GOOD_AI, "classes": ["leaves"], "k_clog": 0.1, "culvert_narrowed": True})
+    body = post_photo(client, jpeg_bytes()).json()
+    assert body["verdict"] == "ok" and body["culvert_narrowed"] is False
+
+
+def test_classes_match_label_schema():
+    schema = json.loads((DATA_DIR / "photos" / "photos.json").read_text(encoding="utf-8"))["label_schema"]
+    assert list(PHOTO_CLASSES) == schema["classes"]
+    assert photo_ai.OUTPUT_SCHEMA["properties"]["classes"]["items"]["enum"] == schema["classes"]
+
+
+# ------------------------------------------------------------------ location
+
+
+@pytest.fixture(scope="module")
+def index() -> ArykIndex:
+    return ArykIndex(json.loads(GRAPH_FILE.read_text(encoding="utf-8")))
+
+
+def test_point_by_a_n008_n014_R_is_in_pilot(index):
+    # A few metres east of the right-hand Nazarbayev aryk between n008 and n014.
+    loc = index.locate(43.2456, 76.9481)
+    assert loc["in_pilot"] is True
+    assert loc["edge_id"] == "a_n008_n014_R"
+    assert loc["street"] == "Назарбаева"
+    assert 0 <= loc["distance_m"] <= 10
+
+
+def test_central_stadium_is_outside_pilot(index):
+    assert index.locate(43.2384, 76.9240) == {"in_pilot": False, "edge_id": None, "street": None,
+                                              "distance_m": None}
+
+
+def test_point_in_frame_but_far_from_aryks_is_not_attached(index):
+    # Scan the frame for a block interior more than ATTACH_MAX_M from every aryk.
+    for i in range(1, 40):
+        for j in range(1, 40):
+            lat, lon = 43.2387 + i * 0.0003, 76.9475 + j * 0.00025
+            if index.in_frame(lat, lon) and index.nearest(lat, lon)[1] > ATTACH_MAX_M + 5:
+                assert index.locate(lat, lon)["in_pilot"] is False
+                return
+    pytest.fail("no in-frame point far from aryks found")
+
+
+def test_endpoint_location(client):
+    r = post_photo(client, jpeg_bytes(), extra={"lat": "43.2456", "lon": "76.9481"})
+    assert r.json()["location"]["edge_id"] == "a_n008_n014_R"
+    r = post_photo(client, jpeg_bytes(), extra={"lat": "43.2384", "lon": "76.9240"})
+    assert r.json()["location"] == {"in_pilot": False, "edge_id": None, "street": None, "distance_m": None}
+
+
+# ------------------------------------------------------------------ privacy
+
+
+def test_exif_and_gps_are_removed_and_orientation_applied():
+    src = jpeg_bytes((300, 200), exif=gps_exif())
+    with Image.open(io.BytesIO(src)) as check:
+        assert check.getexif().get(0x010F) == "PhoneMaker"  # the fixture really carries EXIF
+    out = validate_and_sanitize(src)
+    assert b"Exif" not in out.jpeg and b"PhoneMaker" not in out.jpeg
+    with Image.open(io.BytesIO(out.jpeg)) as img:
+        assert img.format == "JPEG"
+        assert len(img.getexif()) == 0
+        assert "icc_profile" not in img.info and "exif" not in img.info
+        assert img.size == (200, 300)  # orientation 6 applied before EXIF was dropped
+
+
+def test_photo_sent_to_claude_has_no_exif(client, fake):
+    post_photo(client, jpeg_bytes((300, 200), exif=gps_exif()))
+    import base64
+
+    sent = base64.standard_b64decode(fake.calls[0]["messages"][0]["content"][0]["source"]["data"])
+    assert b"Exif" not in sent and b"PhoneMaker" not in sent
+    with Image.open(io.BytesIO(sent)) as img:
+        assert len(img.getexif()) == 0
+
+
+def test_photo_is_downscaled_to_1568():
+    out = validate_and_sanitize(jpeg_bytes((3000, 2000)))
+    assert (out.width, out.height) == (MAX_SIDE_PX, 1045)
+    small = validate_and_sanitize(jpeg_bytes((800, 600)))
+    assert (small.width, small.height) == (800, 600)
+
+
+def test_photo_is_never_written_to_disk(client):
+    """Audit hook: no file is opened for writing while a >1 MB photo is processed.
+
+    Starlette's default form parser would spool such a part to a temporary file; ours must not.
+    """
+    import random
+
+    rnd = random.Random(7)
+    img = Image.frombytes("RGB", (900, 900), bytes(rnd.getrandbits(8) for _ in range(900 * 900 * 3)))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    photo = buf.getvalue()
+    assert len(photo) > 1024 * 1024
+
+    writes: list[str] = []
+    active = {"on": False}
+    write_flags = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND
+
+    def hook(event: str, args: tuple) -> None:
+        if not active["on"] or event != "open":
+            return
+        path, mode, flags = (tuple(args) + (None, None, None))[:3]
+        if isinstance(mode, str) and any(c in mode for c in "wax+"):
+            writes.append(f"{path} {mode}")
+        elif mode is None and isinstance(flags, int) and flags & write_flags:
+            writes.append(f"{path} flags={flags}")
+
+    sys.addaudithook(hook)
+    active["on"] = True
+    try:
+        r = post_photo(client, photo, ctype="image/png")
+    finally:
+        active["on"] = False
+    assert r.status_code == 200, r.text
+    assert writes == []
+
+
+def test_photo_bytes_are_not_logged(client, fake, caplog):
+    exif_photo = jpeg_bytes(exif=gps_exif())
+    caplog.set_level("DEBUG")
+    fake.set_response("broken", stop_reason="end_turn")
+    post_photo(client, exif_photo)
+    fake.set_response(GOOD_AI)
+    post_photo(client, exif_photo)
+    assert "PhoneMaker" not in caplog.text  # Pillow's EXIF debug log is silenced too (photo_image)
+    text = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("aryknet"))
+    assert "photo_ai" in text  # we do log the outcome...
+    assert "PhoneMaker" not in text and "/9j/" not in text and "Лоток" not in text  # ...but no image or output

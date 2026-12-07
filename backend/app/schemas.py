@@ -130,3 +130,30 @@ class GraphStateResponse(BaseModel):
 class StageTwoStub(BaseModel):
     detail: str
     stage: Literal[2]
+
+
+# ------------------------------------------------------------------ POST /analyze-photo (stage 2)
+
+
+class PhotoLocation(BaseModel):
+    in_pilot: bool = Field(description="true: the point is inside the pilot frame and within ~40 m of an aryk")
+    edge_id: str | None = Field(description="nearest aryk of the graph when in_pilot, else null")
+    street: str | None
+    distance_m: float | None = Field(description="distance to that aryk polyline, metres, when in_pilot")
+
+
+class PhotoAnalysisResponse(BaseModel):
+    is_aryk: bool
+    verdict: Literal["clean", "flooded", "repair", "ok", "not_aryk"] = Field(
+        description="main verdict computed by the server: flooded > repair > clean > ok; not_aryk")
+    verdicts: list[Literal["clean", "flooded", "repair", "ok", "not_aryk"]] = Field(
+        description="every verdict whose rule fired, in priority order")
+    classes: list[Literal["leaves", "litter", "silt_water", "snow_ice", "construction", "broken_lining",
+                          "culvert_inlet", "overflow"]]
+    k_clog: float = Field(ge=0, le=1, description="blocked share of the channel cross-section; 0 if not an aryk")
+    culvert_narrowed: bool = Field(description="a culvert inlet is visible and clearly narrowed (repair rule)")
+    confidence: Literal["low", "medium", "high"]
+    explanation: str = Field(max_length=240, description="one or two sentences in Russian, from the model")
+    location: PhotoLocation | None = Field(description="null when lat/lon were not sent")
+    model: str = Field(description="model that answered (a server-side fallback model if Opus declined)")
+    source: Literal["ai"]

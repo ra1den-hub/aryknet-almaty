@@ -6,25 +6,51 @@ Run: cd backend && uv run uvicorn app.main:app --port 8000
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import graph_engine as ge
+from . import photo_ai
+from .multipart_mem import FieldSpec, FormError, FormTooLarge, read_form
 from .paths import GRAPH_FILE, PARAMS_FILE, SCENARIOS_FILE
-from .schemas import GraphStateResponse, HealthResponse, SimulateRequest, SimulateResponse, StageTwoStub
+from .photo import build_response
+from .photo_image import MAX_PHOTO_BYTES, UnsupportedImage, validate_and_sanitize
+from .photo_limits import PhotoLimiter
+from .photo_rules import ArykIndex
+from .schemas import (
+    GraphStateResponse,
+    HealthResponse,
+    PhotoAnalysisResponse,
+    SimulateRequest,
+    SimulateResponse,
+    StageTwoStub,
+)
 
-# Stage 1 site runs on Vite dev server; nothing else may call the API from a browser.
-CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+# The site runs on the Vite dev server (5173); vite preview (4173) is used by the e2e tests.
+# Nothing else may call the API from a browser.
+CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:4173"]
 MAX_BODY_BYTES = 64 * 1024
+PHOTO_PATH = "/analyze-photo"
+# The photo itself may be MAX_PHOTO_BYTES (8 MiB); the rest is room for the multipart envelope and fields.
+PHOTO_MAX_BODY_BYTES = MAX_PHOTO_BYTES + 64 * 1024
+PHOTO_TOO_LARGE = "photo_too_large"
+PHOTO_FIELDS = {
+    "photo": FieldSpec(MAX_PHOTO_BYTES, is_file=True),
+    "lat": FieldSpec(32),
+    "lon": FieldSpec(32),
+    "consent": FieldSpec(16),
+}
 # A 422 echoes at most this much of the request back (SEC-02: no reflection of large inputs).
 MAX_ERRORS = 10
 MAX_ECHO_CHARS = 100
@@ -44,9 +70,21 @@ def docs_enabled(value: str | None) -> bool:
 
 DOCS = docs_enabled(os.environ.get("ARYKNET_DOCS"))
 
+# Photo analysis outcomes (status, model, tokens, request id; never the photo or the model's text) go to
+# stderr next to uvicorn's own log: uvicorn configures only its own loggers.
+_photo_log = logging.getLogger("aryknet")
+if not _photo_log.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(levelname)s:     %(name)s: %(message)s"))
+    _photo_log.addHandler(_handler)
+    _photo_log.setLevel(logging.INFO)
+
 
 class BodyLimit:
     """Pure ASGI request body limit (SEC-02).
+
+    path_limits gives single routes their own (limit, 413 detail) instead of max_bytes: /analyze-photo
+    takes a photo of up to 8 MiB while every other route stays at 64 KB.
 
     Content-Length above the limit is rejected before the app runs. Bodies without it (chunked) are
     counted as they arrive: once more than max_bytes have been received, the receive() call made by
@@ -54,18 +92,20 @@ class BodyLimit:
     into a 413 response. Routes that never read the body (stage 2 stubs) are unaffected.
     """
 
-    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+    def __init__(self, app: ASGIApp, max_bytes: int, path_limits: dict[str, tuple[int, str]] | None = None) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        self.path_limits = dict(path_limits or {})
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        max_bytes, detail = self.path_limits.get(scope.get("path", ""), (self.max_bytes, TOO_LARGE))
         for name, value in scope.get("headers", []):
             if name == b"content-length":
-                if not value.isdigit() or int(value) > self.max_bytes:
-                    await JSONResponse(status_code=413, content={"detail": TOO_LARGE})(scope, receive, send)
+                if not value.isdigit() or int(value) > max_bytes:
+                    await JSONResponse(status_code=413, content={"detail": detail})(scope, receive, send)
                     return
         received = 0
 
@@ -74,8 +114,8 @@ class BodyLimit:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
-                    raise HTTPException(status_code=413, detail=TOO_LARGE)
+                if received > max_bytes:
+                    raise HTTPException(status_code=413, detail=detail)
             return message
 
         await self.app(scope, limited_receive, send)
@@ -87,6 +127,7 @@ class _State:
         self.params: dict[str, Any] = json.loads(PARAMS_FILE.read_text(encoding="utf-8"))
         self.scenarios: list[dict[str, Any]] = json.loads(SCENARIOS_FILE.read_text(encoding="utf-8"))
         self.graph = ge.load_graph(self.graph_json)
+        self.aryk_index = ArykIndex(self.graph_json)
 
 
 @lru_cache(maxsize=1)
@@ -105,18 +146,20 @@ app = FastAPI(
     lifespan=lifespan,
     title="ArykNet Almaty API",
     version=ge.MODEL_VERSION,
-    description="Stateless steady-state model of the aryk network (not AI). Stage 2 endpoints are stubs.",
+    description="Stateless steady-state model of the aryk network. /analyze-photo uses Claude only to recognise a photo; /chat is a stage 2 stub.",
     docs_url="/docs" if DOCS else None,
     redoc_url="/redoc" if DOCS else None,
     openapi_url="/openapi.json" if DOCS else None,
 )
 # Added first, so it runs inside CORS and the header middleware: a 413 still carries their headers.
-app.add_middleware(BodyLimit, max_bytes=MAX_BODY_BYTES)
+app.add_middleware(BodyLimit, max_bytes=MAX_BODY_BYTES,
+                   path_limits={PHOTO_PATH: (PHOTO_MAX_BODY_BYTES, PHOTO_TOO_LARGE)})
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
+    expose_headers=["Retry-After"],
     allow_credentials=False,
 )
 
@@ -199,13 +242,124 @@ def simulate(body: SimulateRequest):
         raise RequestValidationError([{"type": "value_error", "loc": ["body"], "msg": str(exc)}]) from exc
 
 
-# Stage 2 stubs: they never read the request body and store nothing.
-@app.post("/analyze-photo", status_code=501, response_model=StageTwoStub)
-def analyze_photo() -> JSONResponse:
-    # TODO stage 2: YOLO detects clogging on a (face/plate-blurred) photo -> k_clog for an aryk.
-    return JSONResponse(status_code=501, content={"detail": "TODO этап 2: YOLO → k_clog", "stage": 2})
+# ------------------------------------------------------------------ POST /analyze-photo (stage 2)
+
+photo_limiter = PhotoLimiter()  # reads ARYKNET_PHOTO_DAILY_LIMIT at import: a bad value fails the start
 
 
+def get_photo_analyzer() -> photo_ai.PhotoAnalyzer | None:
+    """Claude analyzer, or None without ANTHROPIC_API_KEY. Tests override this dependency with a mock."""
+    return photo_ai.default_analyzer()
+
+
+def _detail(status: int, detail: str, retry_after: int | None = None) -> JSONResponse:
+    headers = {"Retry-After": str(retry_after)} if retry_after is not None else None
+    return JSONResponse(status_code=status, content={"detail": detail}, headers=headers)
+
+
+def _clip_echo(data: bytes) -> str:
+    return _clip(data.decode("utf-8", "replace"), MAX_ECHO_CHARS)
+
+
+def _parse_coord(raw: bytes, name: str, low: float, high: float) -> float | JSONResponse:
+    text = raw.decode("utf-8", "replace").strip()
+    try:
+        value = float(text)
+    except ValueError:
+        return _validation_error(["body", name], "must be a number", _clip_echo(raw))
+    if not math.isfinite(value) or not low <= value <= high:
+        return _validation_error(["body", name], f"must be between {low:g} and {high:g}", _clip_echo(raw))
+    return value
+
+
+@app.post(
+    PHOTO_PATH,
+    response_model=PhotoAnalysisResponse,
+    responses={
+        403: {"description": "Origin header present but not allowed (CSRF guard)"},
+        413: {"description": "photo over 8 MiB: {\"detail\": \"photo_too_large\"}"},
+        415: {"description": "not a JPEG/PNG/WebP image: {\"detail\": \"unsupported_image\"}"},
+        422: {"description": "no consent, bad coordinates, missing photo or malformed form"},
+        429: {"description": "rate_limited | busy | daily_limit_reached, with Retry-After"},
+        502: {"description": "photo_ai_upstream_error | photo_ai_refused | photo_ai_bad_output"},
+        503: {"description": "photo_ai_unavailable: ANTHROPIC_API_KEY is not set"},
+    },
+)
+async def analyze_photo(
+    request: Request,
+    analyzer: photo_ai.PhotoAnalyzer | None = Depends(get_photo_analyzer),
+):
+    """multipart/form-data: photo (JPEG/PNG/WebP, <= 8 MiB), lat and lon (optional), consent="true".
+
+    The photo stays in memory: it is never written to disk or logged. Claude sees only a re-encoded JPEG
+    without EXIF, at most 1568 px on the long side. The verdict is computed by the server.
+    """
+    origin = request.headers.get("origin")
+    if origin is not None and origin not in CORS_ORIGINS:
+        # multipart is a CORS "simple" request: without this a foreign page could spend our budget.
+        return _detail(403, "origin_not_allowed")
+    if analyzer is None:
+        return _detail(503, "photo_ai_unavailable")
+    ip = request.client.host if request.client else "unknown"
+    wait = photo_limiter.hit_ip(ip)
+    if wait:
+        return _detail(429, "rate_limited", wait)
+
+    try:
+        form = await read_form(request.stream(), request.headers.get("content-type"), PHOTO_FIELDS,
+                               PHOTO_MAX_BODY_BYTES)
+    except FormTooLarge:
+        return _detail(413, PHOTO_TOO_LARGE)
+    except FormError as exc:
+        return _validation_error(["body"], str(exc), None)
+
+    consent = form.get("consent")
+    if consent is None or bytes(consent.data) != b"true":
+        return _validation_error(["body", "consent"], 'consent must be "true"',
+                                 None if consent is None else _clip_echo(bytes(consent.data)))
+    photo = form.get("photo")
+    if photo is None:
+        return _validation_error(["body", "photo"], "field required", None)
+    lat_part, lon_part = form.get("lat"), form.get("lon")
+    lat_raw = bytes(lat_part.data).strip() if lat_part else b""
+    lon_raw = bytes(lon_part.data).strip() if lon_part else b""
+    coords: tuple[float, float] | None = None
+    if lat_raw or lon_raw:
+        if not (lat_raw and lon_raw):
+            return _validation_error(["body", "lat" if not lat_raw else "lon"], "lat and lon go together", None)
+        lat = _parse_coord(lat_raw, "lat", -90, 90)
+        if isinstance(lat, JSONResponse):
+            return lat
+        lon = _parse_coord(lon_raw, "lon", -180, 180)
+        if isinstance(lon, JSONResponse):
+            return lon
+        coords = (lat, lon)
+
+    if not photo_limiter.enter():
+        return _detail(429, "busy", 5)
+    try:
+        raw = bytes(photo.data)
+        photo.data.clear()
+        try:
+            sanitized = await run_in_threadpool(validate_and_sanitize, raw)
+        except UnsupportedImage:
+            return _detail(415, "unsupported_image")
+        finally:
+            del raw
+        if not photo_limiter.take_daily():
+            return _detail(429, "daily_limit_reached", photo_limiter.seconds_to_utc_midnight())
+        try:
+            ai = await analyzer.analyze(sanitized.jpeg)
+        except photo_ai.PhotoAIError as exc:
+            return _detail(502, exc.code)
+    finally:
+        photo_limiter.leave()
+
+    location = state().aryk_index.locate(*coords) if coords else None
+    return build_response(ai, location)
+
+
+# Stage 2 stub: it never reads the request body and stores nothing.
 @app.post("/chat", status_code=501, response_model=StageTwoStub)
 def chat() -> JSONResponse:
     # TODO stage 2: Claude API with tool use (set_clog, run_simulation, get_flood_zones) executed by
