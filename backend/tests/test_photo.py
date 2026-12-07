@@ -154,7 +154,7 @@ def test_request_to_claude(client, fake):
     assert call["thinking"] == {"type": "adaptive"}
     assert call["output_config"]["effort"] == "low"
     assert call["output_config"]["format"]["type"] == "json_schema"
-    assert call["output_config"]["format"]["schema"] == photo_ai.OUTPUT_SCHEMA
+    assert call["output_config"]["format"]["schema"] == photo_ai.output_schema("ru")
     assert call["betas"] == ["server-side-fallback-2026-07-01"]
     assert call["fallbacks"] == "default"
     assert call["system"] == photo_ai.SYSTEM_PROMPT
@@ -166,6 +166,68 @@ def test_request_to_claude(client, fake):
     assert image["source"]["media_type"] == "image/jpeg"
     assert text == {"type": "text", "text": photo_ai.USER_TEXT}
     assert "43.245" not in json.dumps(call, ensure_ascii=False)
+
+
+# ------------------------------------------------------------------ lang: language of the explanation
+
+
+def _explanation_language(call: dict) -> str:
+    schema = call["output_config"]["format"]["schema"]
+    return schema["properties"]["explanation"]["description"]
+
+
+def test_lang_defaults_to_russian_and_keeps_the_original_prompt(client, fake):
+    assert post_photo(client, jpeg_bytes()).status_code == 200
+    call = fake.calls[0]
+    # "ru" is the prompt the eval script measures: unchanged system prompt and user text
+    assert call["system"] == photo_ai.SYSTEM_PROMPTS["ru"] == photo_ai.SYSTEM_PROMPT
+    assert "in Russian," in call["system"] and "in Kazakh" not in call["system"]
+    assert call["messages"][0]["content"][1]["text"] == photo_ai.USER_TEXT
+    assert "Russian" in _explanation_language(call)
+    assert post_photo(client, jpeg_bytes(), extra={"lang": "ru"}).status_code == 200
+    assert fake.calls[1] == {**call, "messages": fake.calls[1]["messages"]}  # explicit "ru" == default
+
+
+def test_lang_kk_reaches_the_request_to_claude(client, fake):
+    r = post_photo(client, jpeg_bytes(), extra={"lang": "kk", "lat": "43.2456", "lon": "76.9481"})
+    assert r.status_code == 200
+    call = fake.calls[0]
+    assert call["system"] == photo_ai.SYSTEM_PROMPTS["kk"]
+    assert "explanation: one or two short sentences in Kazakh" in call["system"]
+    assert "in Russian" not in call["system"]
+    assert call["messages"][0]["content"][1] == {"type": "text", "text": photo_ai.USER_TEXTS["kk"]}
+    assert "Kazakh" in _explanation_language(call)
+    # codes stay codes: same class enum, same verdict rules, same response shape
+    schema = call["output_config"]["format"]["schema"]
+    assert schema["properties"]["classes"] == photo_ai.OUTPUT_SCHEMA["properties"]["classes"]
+    assert schema["required"] == photo_ai.OUTPUT_SCHEMA["required"]
+    body = r.json()
+    assert body["verdict"] == "clean" and body["classes"] == ["leaves", "litter"]
+    assert body["location"]["edge_id"] == "a_n008_n014_R"
+
+
+def test_prompts_differ_only_in_the_explanation_language():
+    ru, kk = photo_ai.SYSTEM_PROMPTS["ru"], photo_ai.SYSTEM_PROMPTS["kk"]
+    assert ru.replace("in Russian,", "in Kazakh (Cyrillic script, as written in Kazakhstan),") == kk
+    assert photo_ai.OUTPUT_SCHEMA["properties"]["explanation"] == {"type": "string"}  # not mutated
+    assert photo_ai.LANGS == ("ru", "kk") and photo_ai.DEFAULT_LANG == "ru"
+
+
+@pytest.mark.parametrize("value", ["en", "KK", "Ru", "ru ", "", "kk\n", "казахский"])
+def test_422_bad_lang(client, fake, value):
+    r = post_photo(client, jpeg_bytes(), extra={"lang": value}, headers={"Origin": ORIGIN})
+    assert r.status_code == 422
+    (err,) = r.json()["detail"]
+    assert err["loc"] == ["body", "lang"]
+    assert err["msg"] == 'lang must be "ru" or "kk"'
+    assert r.headers["access-control-allow-origin"] == ORIGIN
+    assert fake.calls == []
+
+
+def test_422_oversized_lang_field(client, fake):
+    r = post_photo(client, jpeg_bytes(), extra={"lang": "k" * 100})
+    assert r.status_code in (413, 422)  # the per-field limit of the multipart reader
+    assert fake.calls == []
 
 
 def test_png_and_webp_accepted_by_content_not_by_name(client, fake):

@@ -57,6 +57,7 @@ CORS: только origin из `ARYKNET_CORS_ORIGINS`, по умолчанию `
 | `photo` | да | файл JPEG, PNG или WebP, не больше 8 МиБ (8 388 608 байт). Формат определяется по байтам, а не по имени и `Content-Type` |
 | `consent` | да | строго `true` — пользователь согласился, что фото уйдёт в Claude API (Anthropic) |
 | `lat`, `lon` | нет | WGS84, десятичные градусы, оба вместе. Нужны для привязки к арыку пилота |
+| `lang` | нет | язык `explanation`: строго `ru` или `kk` (нижний регистр, без пробелов); нет поля — `ru`. Классы, `confidence` и вердикты — коды на любом языке, правила вердикта не зависят от `lang` |
 
 **Ответ 200**:
 
@@ -80,7 +81,7 @@ CORS: только origin из `ARYKNET_CORS_ORIGINS`, по умолчанию `
 - `classes` — подмножество `label_schema.classes` из `data/photos/photos.json`, в его порядке. При `is_aryk: false` сервер ставит `classes: []`, `k_clog: 0`.
 - `k_clog` — 0..1, округлён до 0.01; его и подставлять в `/simulate` как `clog[edge_id]`.
 - `culvert_narrowed` — поле сверх исходного контракта: признак правила `repair` для `culvert_inlet` (true только вместе с этим классом).
-- `explanation` — 1–2 фразы модели по-русски, ≤ 240 символов. Показывать только как текст.
+- `explanation` — 1–2 фразы модели на языке `lang` (по умолчанию по-русски), ≤ 240 символов. Показывать только как текст. Казахский текст носителем не проверялся (см. `docs/model_card.md`).
 - `location` — `null`, если координат нет. Если точка внутри рамки пилота (`meta.frame` графа) и не дальше 40 м от полилинии арыка — `in_pilot: true`, ближайший `edge_id`, `street`, `distance_m`; иначе `{"in_pilot": false, "edge_id": null, "street": null, "distance_m": null}`.
 - `model` — модель, которая ответила: при отказе Opus и серверном fallback здесь будет другая модель.
 
@@ -92,7 +93,7 @@ CORS: только origin из `ARYKNET_CORS_ORIGINS`, по умолчанию `
 | 408 | `upload_timeout` | тело запроса не пришло целиком за 20 с (медленный или зависший клиент). Можно повторить |
 | 413 | `photo_too_large` | фото > 8 МиБ или тело > 8 МиБ + 64 КиБ: по `Content-Length` сразу, иначе по реально полученным байтам |
 | 415 | `unsupported_image` | не JPEG/PNG/WebP по сигнатуре (MPO — двухкадровый JPEG некоторых телефонов — принимается как JPEG, берётся кадр 0), не декодируется Pillow, больше пикселей, чем допускает формат (JPEG — 40 Мп, PNG — 24 Мп, WebP — 16 Мп: защита от decompression bomb), пустой файл |
-| 422 | `[{"loc": ["body", "consent"], ...}]` и др. | нет согласия или не `true`; `lat`/`lon` не число, вне диапазона, `NaN`/`inf`, только одно из двух; нет `photo`; лишнее поле; не multipart |
+| 422 | `[{"loc": ["body", "consent"], ...}]` и др. | нет согласия или не `true`; `lat`/`lon` не число, вне диапазона, `NaN`/`inf`, только одно из двух; `lang` не `ru`/`kk` (`loc: ["body", "lang"]`); нет `photo`; лишнее поле; не multipart |
 | 429 | `rate_limited` / `busy` / `daily_limit_reached` | больше 10 запросов в минуту с IP / занято: одновременно читается 8 загрузок или идёт 4 анализа (`Retry-After: 5`) / исчерпан суточный бюджет сервера `ARYKNET_PHOTO_DAILY_LIMIT` или клиента `ARYKNET_PHOTO_DAILY_PER_IP` (код один и тот же). «С IP» везде значит IPv4-адрес или IPv6-сеть /64. Есть `Retry-After` (секунды) |
 | 502 | `photo_ai_upstream_error` / `photo_ai_refused` / `photo_ai_bad_output` | ошибка API или сети (любая `anthropic.APIError`, в том числе ответ, который SDK не смог разобрать) / отказ модели (`stop_reason: "refusal"`, в том числе после fallback) / ответ не прошёл схему. Детали — только в логе backend |
 | 503 | `photo_ai_unavailable` | не задан ни `ANTHROPIC_API_KEY`, ни `ARYKNET_ANTHROPIC_API_KEY` (пустые значения считаются незаданными). Фронт показывает ручную оценку |

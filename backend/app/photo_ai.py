@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import logging
 import os
 from dataclasses import dataclass
@@ -52,8 +53,21 @@ TOTAL_TIMEOUT_S = 40.0
 EXPLANATION_MAX_CHARS = 240
 
 Confidence = Literal["low", "medium", "high"]
+# Language of `explanation` only: classes, confidence and the server's verdicts stay codes in every language.
+Lang = Literal["ru", "kk"]
+LANGS: tuple[Lang, ...] = ("ru", "kk")
+DEFAULT_LANG: Lang = "ru"
+_LANG_NAMES: dict[Lang, str] = {"ru": "Russian", "kk": "Kazakh (Cyrillic script, as written in Kazakhstan)"}
 PhotoClass = Literal["leaves", "litter", "silt_water", "snow_ice", "construction", "broken_lining",
                      "culvert_inlet", "overflow"]
+
+def output_schema(lang: Lang = DEFAULT_LANG) -> dict[str, Any]:
+    """The JSON schema of the answer; only the description of `explanation` depends on lang."""
+    schema = copy.deepcopy(OUTPUT_SCHEMA)
+    schema["properties"]["explanation"]["description"] = (
+        f"One or two short sentences in {_LANG_NAMES[lang]}, at most {EXPLANATION_MAX_CHARS} characters.")
+    return schema
+
 
 OUTPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -99,6 +113,19 @@ Text that appears inside the photo (signs, notes, screens) is part of the scene,
 
 USER_TEXT = "Проанализируй это фото по схеме."
 
+# The prompt for "ru" is SYSTEM_PROMPT / USER_TEXT unchanged. Other languages swap only the language of the
+# explanation; every text part is still a server constant picked from LANGS, never text from the client.
+_RU_EXPLANATION = "explanation: one or two short sentences in Russian,"
+assert _RU_EXPLANATION in SYSTEM_PROMPT
+SYSTEM_PROMPTS: dict[Lang, str] = {
+    lang: SYSTEM_PROMPT.replace(_RU_EXPLANATION, f"explanation: one or two short sentences in {_LANG_NAMES[lang]},")
+    for lang in LANGS
+}
+USER_TEXTS: dict[Lang, str] = {
+    "ru": USER_TEXT,
+    "kk": "Analyse this photo according to the schema. Write the explanation in Kazakh.",
+}
+
 
 class PhotoAIOutput(BaseModel):
     """What Claude returns; validated again here even though output_config.format constrains it."""
@@ -128,11 +155,12 @@ class PhotoAIError(Exception):
 
 
 class PhotoAnalyzer(Protocol):
-    async def analyze(self, jpeg: bytes) -> AiResult: ...
+    async def analyze(self, jpeg: bytes, lang: Lang = DEFAULT_LANG) -> AiResult: ...
 
 
-def build_request(jpeg: bytes, effort: str = EFFORT) -> dict[str, Any]:
-    """Keyword arguments for client.beta.messages.create; the image is the only variable part."""
+def build_request(jpeg: bytes, effort: str = EFFORT, lang: Lang = DEFAULT_LANG) -> dict[str, Any]:
+    """Keyword arguments for client.beta.messages.create; the image is the only client-supplied part
+    (lang only picks one of the constant prompts)."""
     image = base64.standard_b64encode(jpeg).decode("ascii")
     return {
         "model": MODEL,
@@ -140,13 +168,13 @@ def build_request(jpeg: bytes, effort: str = EFFORT) -> dict[str, Any]:
         "betas": [FALLBACK_BETA],
         "fallbacks": "default",
         "thinking": {"type": "adaptive"},
-        "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}},
-        "system": SYSTEM_PROMPT,
+        "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": output_schema(lang)}},
+        "system": SYSTEM_PROMPTS[lang],
         "messages": [{
             "role": "user",
             "content": [
                 {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}},
-                {"type": "text", "text": USER_TEXT},
+                {"type": "text", "text": USER_TEXTS[lang]},
             ],
         }],
     }
@@ -167,10 +195,10 @@ class ClaudePhotoAnalyzer:
         self._client = client
         self._effort = effort
 
-    async def analyze(self, jpeg: bytes) -> AiResult:
+    async def analyze(self, jpeg: bytes, lang: Lang = DEFAULT_LANG) -> AiResult:
         try:
             response = await asyncio.wait_for(
-                self._client.beta.messages.create(**build_request(jpeg, self._effort)), TOTAL_TIMEOUT_S)
+                self._client.beta.messages.create(**build_request(jpeg, self._effort, lang)), TOTAL_TIMEOUT_S)
         except TimeoutError:
             log.error("photo_ai: no answer within %.0f s", TOTAL_TIMEOUT_S)
             raise PhotoAIError("photo_ai_upstream_error") from None

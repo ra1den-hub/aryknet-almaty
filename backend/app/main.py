@@ -93,6 +93,7 @@ PHOTO_FIELDS = {
     "lat": FieldSpec(32),
     "lon": FieldSpec(32),
     "consent": FieldSpec(16),
+    "lang": FieldSpec(32),
 }
 # A 422 echoes at most this much of the request back (SEC-02: no reflection of large inputs).
 MAX_ERRORS = 10
@@ -337,7 +338,8 @@ async def analyze_photo(
     request: Request,
     analyzer: photo_ai.PhotoAnalyzer | None = Depends(get_photo_analyzer),
 ):
-    """multipart/form-data: photo (JPEG/PNG/WebP, <= 8 MiB), lat and lon (optional), consent="true".
+    """multipart/form-data: photo (JPEG/PNG/WebP, <= 8 MiB), lat and lon (optional), consent="true",
+    lang ("ru" | "kk", optional, default "ru": the language of `explanation`).
 
     The photo stays in memory: it is never written to disk or logged. Claude sees only a re-encoded JPEG
     without EXIF, at most 1568 px on the long side. The verdict is computed by the server.
@@ -389,6 +391,13 @@ async def analyze_photo(
         if isinstance(lon, JSONResponse):
             return lon
         coords = (lat, lon)
+    lang_part = form.get("lang")
+    lang: photo_ai.Lang = photo_ai.DEFAULT_LANG
+    if lang_part is not None:
+        value = bytes(lang_part.data).decode("utf-8", "replace")
+        if value not in photo_ai.LANGS:
+            return _validation_error(["body", "lang"], 'lang must be "ru" or "kk"', _clip_echo(bytes(lang_part.data)))
+        lang = value  # type: ignore[assignment]  # narrowed by the check above
 
     if not photo_limiter.enter():
         return _detail(429, "busy", 5)
@@ -404,7 +413,7 @@ async def analyze_photo(
         if not photo_limiter.take_daily(ip):
             return _detail(429, "daily_limit_reached", photo_limiter.seconds_to_utc_midnight())
         try:
-            ai = await analyzer.analyze(sanitized.jpeg)
+            ai = await analyzer.analyze(sanitized.jpeg, lang)
         except photo_ai.PhotoAIError as exc:
             return _detail(502, exc.code)
     finally:
