@@ -70,21 +70,31 @@ test('offline: hard network loss after load (context offline) does not break int
   expect(watch.errors).toEqual([]);
 });
 
-test('stage 2 stubs make no network requests and take no files', async ({ page }) => {
+test('photo button and chat stub: no external request, no file input while the panel is closed', async ({ page, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
   await openMap(page);
   await settledBasemap(page);
   await page.waitForLoadState('networkidle');
-  // basemap tiles are not the stubs' business: only the allowed tile host is excluded
+  // basemap tiles are not their business, and the lazy panel chunk is our own origin: count only foreign hosts and non-GET calls
   const requests: string[] = [];
   page.on('request', (r) => {
-    if (!isAllowedExternal(r.url())) requests.push(`${r.method()} ${r.url()}`);
+    const url = r.url();
+    if (isAllowedExternal(url) || url.startsWith(origin) || url.startsWith('data:') || url.startsWith('blob:')) {
+      if (r.method() !== 'GET') requests.push(`${r.method()} ${url}`);
+      return;
+    }
+    requests.push(`${r.method()} ${url}`);
   });
-  await page.getByTestId('stub-photo').click({ force: true });
-  await expect(page.locator('.toasts')).toContainText('этапе 2');
+  expect(await page.locator('input[type=file]').count()).toBe(0);
+  await page.getByTestId('photo-open').click();
+  await expect(page.getByTestId('photo-panel')).toBeVisible();
+  expect(await page.locator('input[type=file]').count()).toBeGreaterThan(0);
+  await page.getByTestId('photo-close').click();
+  await expect(page.getByTestId('photo-panel')).toHaveCount(0);
+  expect(await page.locator('input[type=file]').count()).toBe(0);
   await page.getByTestId('stub-chat').click({ force: true });
   await expect(page.locator('.toasts')).toContainText('ArykNet');
   await page.keyboard.press('Enter');
-  expect(await page.locator('input[type=file]').count()).toBe(0);
   expect(await page.locator('textarea').count()).toBe(0);
   await page.waitForLoadState('networkidle');
   expect(requests).toEqual([]);

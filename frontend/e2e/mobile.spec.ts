@@ -36,9 +36,10 @@ test('mobile 390x844: bottom sheet, tabs, no horizontal scroll, key flow works',
   await page.getByTestId('clog-preset-0').click();
   await expect(page.getByTestId('peek-summary')).toContainText('зон 0');
 
-  // stubs live in the advice tab
+  // photo button and the chat stub live in the advice tab
   await page.getByTestId('sheet-tab-advice').click();
-  await expect(page.getByTestId('stub-photo-row')).toBeVisible();
+  await expect(page.getByTestId('photo-open-row')).toBeVisible();
+  await expect(page.locator('input[type=file]')).toHaveCount(0);
   await expect(page.getByTestId('stub-chat')).toBeVisible();
 
   // legend popover

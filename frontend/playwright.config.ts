@@ -6,12 +6,17 @@ import { defineConfig } from '@playwright/test';
  *
  * Two builds of the same app, so that tests never flicker on late map tiles:
  * - `local`  (:4173, `VITE_BASEMAP=off`): no external request at all. Every functional / pixel / camera spec runs here.
+ * - `api`   (:4175, `VITE_BASEMAP=off` + `VITE_API_URL`): only `photo-api.spec.ts`; /analyze-photo is mocked in the browser.
  * - `basemap` (:4174, default build with OpenFreeMap): only `basemap.spec.ts` and `offline.spec.ts` run here,
  *   they know how to wait for tiles and allow exactly one external host.
  */
 export const LOCAL_PORT = 4173;
 export const BASEMAP_PORT = 4174;
+export const API_PORT = 4175;
+/** The address the `api` build is told to call; the specs answer it with `page.route`, no backend is started. */
+export const MOCK_API_URL = 'http://localhost:8000';
 const BASEMAP_SPECS = /(basemap|offline)\.spec\.ts$/;
+const API_SPECS = /photo-api\.spec\.ts$/;
 
 /** Output goes to node_modules/.e2e (git-ignored, and `npm run build` cannot wipe it under a running preview). */
 const serve = (outDir: string, port: number, env: string) =>
@@ -26,8 +31,9 @@ export default defineConfig({
   reporter: [['list']],
   use: { viewport: { width: 1440, height: 900 }, trace: 'off' },
   projects: [
-    { name: 'local', testIgnore: BASEMAP_SPECS, use: { baseURL: `http://localhost:${LOCAL_PORT}` } },
+    { name: 'local', testIgnore: [BASEMAP_SPECS, API_SPECS], use: { baseURL: `http://localhost:${LOCAL_PORT}` } },
     { name: 'basemap', testMatch: BASEMAP_SPECS, use: { baseURL: `http://localhost:${BASEMAP_PORT}` } },
+    { name: 'api', testMatch: API_SPECS, use: { baseURL: `http://localhost:${API_PORT}` } },
   ],
   webServer: [
     {
@@ -39,6 +45,12 @@ export default defineConfig({
     {
       command: serve('node_modules/.e2e/basemap', BASEMAP_PORT, 'VITE_BASEMAP=openfreemap'),
       url: `http://localhost:${BASEMAP_PORT}/map`,
+      reuseExistingServer: true,
+      timeout: 180_000,
+    },
+    {
+      command: serve('node_modules/.e2e/api', API_PORT, `VITE_BASEMAP=off VITE_API_URL=${MOCK_API_URL}`),
+      url: `http://localhost:${API_PORT}/map`,
       reuseExistingServer: true,
       timeout: 180_000,
     },
