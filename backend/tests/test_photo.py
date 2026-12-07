@@ -688,13 +688,65 @@ def _status_error(code: int) -> anthropic.APIStatusError:
 @pytest.mark.parametrize("error", [
     _status_error(500), _status_error(401), _status_error(429),
     anthropic.APIConnectionError(request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages")),
-], ids=["500", "401", "429", "connection"])
+    # SEC-05: a 200 whose body the SDK cannot parse used to escape as a 500
+    anthropic.APIResponseValidationError(
+        httpx2.Response(200, request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages")),
+        body=None, message="secret-ish upstream text"),
+    anthropic.APIError("secret-ish upstream text", httpx2.Request("POST", "https://api.anthropic.com/v1/messages"),
+                       body=None),
+], ids=["500", "401", "429", "connection", "response-validation", "api-error"])
 def test_502_upstream_error_without_details(client, fake, error):
     fake.error = error
     r = post_photo(client, jpeg_bytes())
     assert r.status_code == 502
     assert r.json() == {"detail": "photo_ai_upstream_error"}
     assert "secret-ish" not in r.text
+
+
+_DEBUG_LOG_PROBE = """
+import asyncio, base64, io, json, sys
+sys.path.insert(0, sys.argv[1])
+import httpx2
+from PIL import Image
+from app import photo_ai
+buf = io.BytesIO(); Image.new("RGB", (32, 32), (1, 2, 3)).save(buf, "JPEG"); jpeg = buf.getvalue()
+print(base64.standard_b64encode(jpeg).decode()[:60])
+answer = {"is_aryk": True, "classes": [], "culvert_narrowed": False, "k_clog": 0.1, "confidence": "low",
+          "explanation": "x"}
+def handler(request):
+    return httpx2.Response(200, json={"id": "msg_t", "type": "message", "role": "assistant", "model": "m",
+        "content": [{"type": "text", "text": json.dumps(answer)}], "stop_reason": "end_turn",
+        "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}})
+async def run():
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as http:
+        client = photo_ai._make_client("fake-test-key-debuglog", http_client=http)
+        await photo_ai.ClaudePhotoAnalyzer(client).analyze(jpeg)
+asyncio.run(run())
+"""
+
+
+@pytest.mark.parametrize("level", ["debug", "info"])
+def test_anthropic_log_env_does_not_put_the_photo_in_the_log(level):
+    """SEC-04: ANTHROPIC_LOG=debug makes the SDK log request bodies (the photo as base64) at import time."""
+    import subprocess
+    from pathlib import Path
+
+    backend = Path(__file__).resolve().parents[1]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ANTHROPIC_")}
+    env["ANTHROPIC_LOG"] = level
+    proc = subprocess.run([sys.executable, "-c", _DEBUG_LOG_PROBE, str(backend)], capture_output=True,
+                          text=True, timeout=60, env=env, check=True)
+    b64_head = proc.stdout.splitlines()[0]
+    assert len(b64_head) == 60
+    assert b64_head not in proc.stderr
+    assert "fake-test-key-debuglog" not in proc.stderr
+
+
+def test_sdk_loggers_are_at_warning():
+    import logging
+
+    for name in photo_ai.SDK_LOGGERS:
+        assert logging.getLogger(name).level == logging.WARNING
 
 
 def test_502_when_claude_does_not_answer_in_time(client, fake, monkeypatch):

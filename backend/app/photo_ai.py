@@ -29,6 +29,13 @@ from .photo_rules import PHOTO_CLASSES
 
 log = logging.getLogger("aryknet.photo")
 
+# SEC-04: at DEBUG the SDK logs the full request options and the HTTP stack logs traffic, i.e. the photo as
+# base64. ANTHROPIC_LOG=debug|info raises the SDK's own loggers while `import anthropic` runs (above), so these
+# levels, set afterwards, win. Our own log line per call (status, model, tokens, request id) is enough.
+SDK_LOGGERS = ("anthropic", "httpx2", "httpx", "httpcore", "httpcore2")
+for _name in SDK_LOGGERS:
+    logging.getLogger(_name).setLevel(logging.WARNING)
+
 MODEL = "claude-opus-5-5"
 # Effort `low`: a single-image, fixed-schema classification. The claude-api guidance puts
 # classification at `low` (with `medium` as the step up if quality drops); it keeps latency and cost
@@ -178,6 +185,9 @@ class ClaudePhotoAnalyzer:
             raise PhotoAIError("photo_ai_upstream_error") from None
         except anthropic.APIConnectionError as exc:  # includes APITimeoutError
             log.error("photo_ai: connection error %s", type(exc).__name__)
+            raise PhotoAIError("photo_ai_upstream_error") from None
+        except anthropic.APIError as exc:  # SEC-05: APIResponseValidationError and any future subclass
+            log.error("photo_ai: API error %s", type(exc).__name__)
             raise PhotoAIError("photo_ai_upstream_error") from None
 
         request_id = getattr(response, "_request_id", None)
