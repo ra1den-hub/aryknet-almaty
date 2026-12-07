@@ -1,12 +1,10 @@
 # Netlify headers; mirrors frontend/nginx.conf (keep the two in sync).
-# API host: none yet (backend hosting is not chosen), so connect-src has no API origin and a Netlify
-# build without VITE_API_URL goes straight to manual estimation. When the API gets a host:
-#   1) add its origin (https://api.example.com) to connect-src below,
-#   2) set VITE_API_URL to it in the Netlify build environment (Site settings > Environment variables),
-#   3) add the site origin to CORS_ORIGINS in backend/app/main.py (Miku).
+# API host: https://aryknet-api.onrender.com (Render, backend/Dockerfile). It is the only origin besides the
+# basemap tiles in connect-src. The Netlify build sets VITE_API_URL to it (Site settings > Environment variables),
+# and the backend allows the site in ARYKNET_CORS_ORIGINS. A build without VITE_API_URL never calls it.
 # camera=() stays: the photo check uses <input capture>, not getUserMedia. geolocation=(self): lat/lon of the photo.
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://tiles.openfreemap.org; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://tiles.openfreemap.org https://aryknet-api.onrender.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   X-Frame-Options: DENY
