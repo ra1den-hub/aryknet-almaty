@@ -1,10 +1,8 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
-  /** Comma-separated XYZ raster URL templates for the optional basemap (see map/style.ts). */
-  readonly VITE_BASEMAP_TILES?: string;
-  /** HTML attribution for that raster. */
-  readonly VITE_BASEMAP_ATTRIBUTION?: string;
+  /** City basemap under the local style (map/cityBasemap.ts): `openfreemap` (default) or `off`. */
+  readonly VITE_BASEMAP?: 'off' | 'openfreemap';
 }
 
 interface ImportMeta {

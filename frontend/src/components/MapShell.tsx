@@ -17,7 +17,7 @@ export function MapShell() {
   const tablet = useIsTablet();
   return (
     <div className={`map-page ${mobile ? 'is-mobile' : ''} ${tablet ? 'is-tablet' : ''}`} style={mobile ? sheetPeekStyle : undefined} data-testid="map-shell">
-      <TopBar offline={false} mock={false} compact={mobile || tablet} />
+      <TopBar mock={false} compact={mobile || tablet} />
       <main className="map-main">
         {mobile ? (
           <div className="sheet sheet--shell" aria-hidden="true">

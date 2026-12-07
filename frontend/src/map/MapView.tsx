@@ -21,6 +21,7 @@ import { growBBox, midpoint } from '../lib/geo';
 import { arykStreet, nodeLabel } from '../lib/labels';
 import type { Selection } from '../state/simState';
 import { isBasemapError, watchBasemap, type BasemapState } from './basemap';
+import { BASEMAP_ENABLED } from './cityBasemap';
 import { HtmlMarker } from './HtmlMarker';
 import { readMapTokens } from './mapTokens';
 import { ParticleOverlay } from './particles';
@@ -33,6 +34,9 @@ const MIN_ZOOM = 12.5;
 const MAX_ZOOM = 18;
 // Wide enough for a fit with large overlay padding (legend, sheet) without maxBounds clamping it.
 const MAX_BOUNDS_MARGIN_M = 2000;
+/** With the city basemap drawn: zoom out to the whole city for context (the start frame stays the area). */
+const CITY_MIN_ZOOM = 11;
+const CITY_MARGIN_M = 15_000;
 const LABEL_MIN_ZOOM = 13.5;
 const PULSE_MAX = 8;
 const FLY = { zoom: 16.5, duration: 1400 } as const;
@@ -109,7 +113,6 @@ interface MapViewProps {
   interactive: boolean;
   onSelectEdge: (id: string | null) => void;
   onSelectZone: (id: string) => void;
-  onBasemapChange: (state: BasemapState) => void;
   /** First complete frame drawn: the network is on screen and clickable. */
   onReady?: () => void;
   /** Attribution folded to its (i) button: phones, narrow desktops, or an open segment card. */
@@ -138,7 +141,6 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     interactive,
     onSelectEdge,
     onSelectZone,
-    onBasemapChange,
     onReady,
     compactAttribution,
   } = props;
@@ -158,8 +160,9 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
   tRef.current = t;
   /** Camera request made before the first frame (a list row, a scenario chip): the latest one runs on load. */
   const pendingCamera = useRef<((instance: MapLibreMap) => void) | null>(null);
-  const handlers = useRef({ onSelectEdge, onSelectZone, onBasemapChange, onReady, interactive });
-  handlers.current = { onSelectEdge, onSelectZone, onBasemapChange, onReady, interactive };
+  const handlers = useRef({ onSelectEdge, onSelectZone, onReady, interactive });
+  handlers.current = { onSelectEdge, onSelectZone, onReady, interactive };
+  const [basemap, setBasemap] = useState<BasemapState>('local');
 
   const { graph, bbox, background, buildings } = dataset;
   const tokens = useMemo(() => readMapTokens(), []);
@@ -177,7 +180,8 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
       locale: mapLocale(tRef.current),
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,
-      maxBounds: growBBox(bbox, MAX_BOUNDS_MARGIN_M) as LngLatBoundsLike,
+      // Fixed for the map's life (see basemap.ts): city-wide when the basemap may be drawn.
+      maxBounds: growBBox(bbox, BASEMAP_ENABLED ? CITY_MARGIN_M : MAX_BOUNDS_MARGIN_M) as LngLatBoundsLike,
       dragRotate: false,
       pitchWithRotate: false,
       attributionControl: { compact: true, customAttribution: dataAttribution(graph) },
@@ -204,7 +208,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
       instance.fitBounds(bbox as LngLatBoundsLike, { padding: homePaddingRef.current, absolutePadding: true, duration: 0 });
       pendingCamera.current?.(instance);
       pendingCamera.current = null;
-      stopBasemap = watchBasemap(instance, (s) => handlers.current.onBasemapChange(s));
+      stopBasemap = watchBasemap(instance, { tokens, minZoom: { local: MIN_ZOOM, city: CITY_MIN_ZOOM }, onChange: setBasemap });
       setZoom(instance.getZoom());
       setMap(instance);
       handlers.current.onReady?.();
@@ -423,7 +427,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
   const streetName = (id: string) => arykStreet(graph, id, lang);
 
   return (
-    <div className="map-root" data-testid="map" data-ready={map ? 'true' : 'false'}>
+    <div className="map-root" data-testid="map" data-ready={map ? 'true' : 'false'} data-basemap={basemap}>
       <div ref={containerRef} className="map-canvas" role="application" aria-label={t('map.aria')} />
       {map && (
         <>

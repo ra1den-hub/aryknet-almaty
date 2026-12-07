@@ -11,7 +11,6 @@ import { useElementHeight } from '../hooks/useElementHeight';
 import { useIsMobile, useIsTablet, useMediaQuery, useReducedMotion } from '../hooks/useMediaQuery';
 import { fmtNum } from '../lib/format';
 import type { MapHandle } from '../map/MapView';
-import type { BasemapState } from '../map/basemap';
 import { initialSimState, simReducer, toSimInput } from '../state/simState';
 import { clogStory, storyPoints } from '../state/clogStory';
 import { useJuryScenario } from '../state/useJuryScenario';
@@ -55,7 +54,7 @@ export default function MapPage() {
   if (state.status === 'loading') return <MapShell />;
   return (
     <div className="map-page">
-      <TopBar offline={false} mock={false} compact={false} />
+      <TopBar mock={false} compact={false} />
       <div className="map-status" role="alert">
         <p className="map-status__error">
           <TriangleAlert size={20} strokeWidth={1.75} aria-hidden="true" />
@@ -105,7 +104,6 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
   const mapRef = useRef<MapHandle>(null);
 
   const [sim, dispatch] = useReducer(simReducer, params, initialSimState);
-  const [basemap, setBasemap] = useState<BasemapState>('pending');
   // Panels work from the first render; until the network is drawn the loader covers the map
   // (no clicks into an empty canvas) and the jury scenario waits for it (fallback: BOOT_MAX_MS).
   const [mapReady, setMapReady] = useState(false);
@@ -358,7 +356,6 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
         interactive={!locked}
         onSelectEdge={selectEdge}
         onSelectZone={onZoneMarker}
-        onBasemapChange={setBasemap}
         onReady={onMapReady}
         compactAttribution={mobile || cardOpen || narrowDesktop}
       />
@@ -379,7 +376,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
     ];
     return (
       <div className={`map-page is-mobile ${locked ? 'is-locked' : ''}`} style={sheetPeekStyle}>
-        <TopBar offline={basemap === 'offline'} mock={dataset.isMock} compact />
+        <TopBar mock={dataset.isMock} compact />
         <main className="map-main">
         <div className="legend-popover-anchor" style={{ bottom: snapHeight(snap === 'full' ? 'half' : snap, viewportH) + GAP }}>
           <button type="button" className="btn btn-secondary btn-sm" aria-expanded={legendOpen} onClick={() => setLegendOpen((v) => !v)} data-testid="legend-button">
@@ -465,7 +462,7 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       className={`map-page ${tablet ? 'is-tablet' : ''} ${locked ? 'is-locked' : ''} ${cardOpen ? 'has-card' : ''}`}
       style={{ ['--caption-bottom' as string]: `${captionBottom}px` }}
     >
-      <TopBar offline={basemap === 'offline'} mock={dataset.isMock} compact={tablet} />
+      <TopBar mock={dataset.isMock} compact={tablet} />
       <main className="map-main">
       <aside className="panel" aria-label={t('panel.aria')}>
         {rainPanel}

@@ -1,16 +1,15 @@
-import { FlaskConical, WifiOff } from 'lucide-react';
+import { FlaskConical } from 'lucide-react';
 import { useI18n } from '../i18n/i18n';
 import { Link } from '../lib/router';
 import { LangSwitch } from './LangSwitch';
 import { PhotoStub } from './StageTwoStubs';
 
 interface TopBarProps {
-  offline: boolean;
   mock: boolean;
   compact: boolean;
 }
 
-export function TopBar({ offline, mock, compact }: TopBarProps) {
+export function TopBar({ mock, compact }: TopBarProps) {
   const { t } = useI18n();
   return (
     <header className="topbar">
@@ -25,12 +24,6 @@ export function TopBar({ offline, mock, compact }: TopBarProps) {
           <FlaskConical size={14} strokeWidth={1.75} aria-hidden="true" />
           {!compact && t('map.mock')}
           {compact && <span className="visually-hidden">{t('map.mock')}</span>}
-        </span>
-      )}
-      {offline && (
-        <span className="status-badge" title={t('map.offline.title')} data-testid="offline-badge">
-          <WifiOff size={14} strokeWidth={1.75} aria-hidden="true" />
-          {t('map.offline')}
         </span>
       )}
       {!compact && <PhotoStub />}

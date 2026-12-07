@@ -1,7 +1,7 @@
 /**
  * Local MapLibre style (architecture §8, DESIGN.md §4): needs no network, sprites or glyphs.
- * The optional raster (CARTO Dark Matter or any XYZ set) is the only remote source and sits
- * *under* everything as an enhancement.
+ * The city basemap (OpenFreeMap vector tiles, `cityBasemap.ts`) is the only remote source; it is
+ * added *under* this style after the first frame, as an enhancement.
  */
 import type {
   ExpressionSpecification,
@@ -13,28 +13,7 @@ import type { BackgroundCollection, BBox, BuildingCollection } from '../data/typ
 import type { EngineGraph } from '../engine/types';
 import { LOAD_STOPS, loadStopColors, type MapTokens } from './mapTokens';
 
-/**
- * Optional online raster under the local style. CARTO's keyless `basemaps.cartocdn.com` now
- * answers every tile with an "API KEY REQUIRED" watermark (checked 2026-12-06), so the raster is
- * opt-in at build time: VITE_BASEMAP_TILES = comma-separated XYZ URL templates,
- * VITE_BASEMAP_ATTRIBUTION = its attribution (HTML). Public values only: they end up in the bundle.
- * Without them the local schema is the whole basemap (no requests, no "offline" badge).
- */
-const BASEMAP_TILES = (import.meta.env.VITE_BASEMAP_TILES ?? '')
-  .split(',')
-  .map((url) => url.trim())
-  .filter((url) => url.startsWith('https://'));
-const BASEMAP_ATTRIBUTION =
-  import.meta.env.VITE_BASEMAP_ATTRIBUTION ??
-  '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions">CARTO</a>';
-export const BASEMAP_ENABLED = BASEMAP_TILES.length > 0;
-
-/** SSR-safe `navigator.onLine === false`. */
-export const browserOffline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false;
-export const BASEMAP_TIMEOUT_MS = 3000;
-
 export const SRC = {
-  carto: 'carto',
   background: 'bg',
   mask: 'mask',
   frame: 'frame',
@@ -46,7 +25,6 @@ export const SRC = {
 } as const;
 
 export const LAYER = {
-  carto: 'carto-raster',
   buildings: 'buildings-fill',
   buildingsOutline: 'buildings-outline',
   bgMinor: 'bg-street-minor',
@@ -68,7 +46,37 @@ export const LAYER = {
 
 export const CHEVRON_IMAGE = 'aryk-chevron';
 
-const MAJOR_HIGHWAYS = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'];
+/** OSM `highway` values drawn as major streets; OpenMapTiles `transportation.class` uses the same names. */
+export const MAJOR_HIGHWAYS = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'];
+
+/** Street line widths (DESIGN.md §4.6), shared by the local streets and the city basemap roads. */
+export const STREET_WIDTH = {
+  minor: ['interpolate', ['linear'], ['zoom'], 14, 1, 17, 3],
+  major: ['interpolate', ['linear'], ['zoom'], 14, 1.5, 17, 5],
+} satisfies Record<string, ExpressionSpecification>;
+
+/** River line paint, shared by the local river and the basemap waterways. */
+export const riverPaint = (t: MapTokens) => ({
+  'line-color': t['--water-idle'],
+  'line-opacity': 0.5,
+  'line-width': ['interpolate', ['linear'], ['zoom'], 13, 2, 17, 8] as ExpressionSpecification,
+});
+
+/** Building fill from --bg-1 (low) to --bg-2 (tall): footprints read as texture, never brighter than water. */
+const BUILDING_LEVELS_TALL = 9;
+export const buildingFillColor = (t: MapTokens, levels: ExpressionSpecification): ExpressionSpecification => [
+  'interpolate',
+  ['linear'],
+  levels,
+  1,
+  t['--bg-1'],
+  BUILDING_LEVELS_TALL,
+  t['--bg-2'],
+];
+export const BUILDING_FILL_OPACITY = 0.9;
+
+/** Outside-area mask: the local schema alone, or over the city basemap (lighter, so the city reads). */
+export const MASK_OPACITY = { local: 0.7, city: 0.5 } as const;
 
 const loadExpr: ExpressionSpecification = ['coalesce', ['feature-state', 'load'], 0];
 const isOn = (key: string): ExpressionSpecification => ['boolean', ['feature-state', key], false];
@@ -215,8 +223,6 @@ function roadWaterPaint(t: MapTokens, qn: ExpressionSpecification) {
   };
 }
 
-/** Building fill from --bg-1 (low) to --bg-2 (tall): footprints read as texture, never brighter than water. */
-const BUILDING_LEVELS_TALL = 9;
 
 export function buildStyle({ graph, background, buildings, bbox, tokens: t, reducedMotion }: StyleOptions): StyleSpecification {
   const color = loadColor(t);
@@ -224,17 +230,6 @@ export function buildStyle({ graph, background, buildings, bbox, tokens: t, redu
   const layers: LayerSpecification[] = [
     { id: 'background', type: 'background', paint: { 'background-color': t['--bg-0'] } },
   ];
-  if (BASEMAP_ENABLED) {
-    layers.push({
-      id: LAYER.carto,
-      type: 'raster',
-      source: SRC.carto,
-      // Known offline at start: do not request a single tile (watchBasemap shows it on `online`).
-      layout: { visibility: browserOffline() ? 'none' : 'visible' },
-      // DESIGN.md §4.6 raster recipe: nothing on the basemap brighter than the water.
-      paint: { 'raster-opacity': 0.55, 'raster-saturation': -0.6, 'raster-brightness-max': 0.7, 'raster-contrast': 0.1 },
-    });
-  }
   if (buildings) {
     layers.push(
       {
@@ -242,8 +237,8 @@ export function buildStyle({ graph, background, buildings, bbox, tokens: t, redu
         type: 'fill',
         source: SRC.buildings,
         paint: {
-          'fill-color': ['interpolate', ['linear'], ['coalesce', ['get', 'levels'], 1], 1, t['--bg-1'], BUILDING_LEVELS_TALL, t['--bg-2']],
-          'fill-opacity': 0.9,
+          'fill-color': buildingFillColor(t, ['coalesce', ['get', 'levels'], 1]),
+          'fill-opacity': BUILDING_FILL_OPACITY,
         },
       },
       {
@@ -256,13 +251,13 @@ export function buildStyle({ graph, background, buildings, bbox, tokens: t, redu
     );
   }
   layers.push(
-    { id: LAYER.mask, type: 'fill', source: SRC.mask, paint: { 'fill-color': t['--map-outside'], 'fill-opacity': 0.7 } },
+    { id: LAYER.mask, type: 'fill', source: SRC.mask, paint: { 'fill-color': t['--map-outside'], 'fill-opacity': MASK_OPACITY.local } },
     {
       id: LAYER.river,
       type: 'line',
       source: SRC.background,
       filter: ['==', ['get', 'kind'], 'river'],
-      paint: { 'line-color': t['--water-idle'], 'line-opacity': 0.5, 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 2, 17, 8] },
+      paint: riverPaint(t),
     },
     {
       id: LAYER.bgMinor,
@@ -270,7 +265,7 @@ export function buildStyle({ graph, background, buildings, bbox, tokens: t, redu
       source: SRC.background,
       filter: ['all', ['!=', ['get', 'kind'], 'river'], ['!', isMajor]],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': t['--map-street-minor'], 'line-width': ['interpolate', ['linear'], ['zoom'], 14, 1, 17, 3] },
+      paint: { 'line-color': t['--map-street-minor'], 'line-width': STREET_WIDTH.minor },
     },
     {
       id: LAYER.bgMajor,
@@ -278,7 +273,7 @@ export function buildStyle({ graph, background, buildings, bbox, tokens: t, redu
       source: SRC.background,
       filter: ['all', ['!=', ['get', 'kind'], 'river'], isMajor],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': t['--map-street-major'], 'line-width': ['interpolate', ['linear'], ['zoom'], 14, 1.5, 17, 5] },
+      paint: { 'line-color': t['--map-street-major'], 'line-width': STREET_WIDTH.major },
     },
     {
       id: LAYER.frame,
@@ -387,17 +382,6 @@ export function buildStyle({ graph, background, buildings, bbox, tokens: t, redu
     version: 8,
     name: 'ArykNet local',
     sources: {
-      ...(BASEMAP_ENABLED
-        ? {
-            [SRC.carto]: {
-              type: 'raster',
-              tiles: BASEMAP_TILES,
-              tileSize: 256,
-              maxzoom: 20,
-              attribution: BASEMAP_ATTRIBUTION,
-            },
-          }
-        : {}),
       [SRC.background]: { type: 'geojson', data: background },
       [SRC.mask]: { type: 'geojson', data: maskCollection(ring) },
       [SRC.frame]: { type: 'geojson', data: frameCollection(ring) },
@@ -428,6 +412,3 @@ export function chevronImage(size = 32): ImageData | null {
   ctx.stroke();
   return ctx.getImageData(0, 0, size, size);
 }
-
-/** Background street colours: dimmed when the raster basemap is visible (architecture §8). */
-export const BG_STREET_OPACITY = { online: 0.35, offline: 1 } as const;
