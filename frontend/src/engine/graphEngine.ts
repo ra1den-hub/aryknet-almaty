@@ -10,6 +10,8 @@
  * Pure functions, no dependencies, no React/DOM/MapLibre.
  */
 import type {
+  DrainBreakdown,
+  DrainVolumes,
   EdgeResult,
   EngineGraph,
   NodeResult,
@@ -58,7 +60,6 @@ function zoneLevel(volumeM3: number, levels: readonly number[]): number {
 /** §6.1 — one forward pass over the DAG. */
 export function simulate(graph: EngineGraph, params: RuntimeParams, input: SimInput): SimResult {
   const rain = input.rain_mm_h;
-  const inlet = params.inlet_fraction;
 
   const arykIn = new Map<string, number>();
   const surfIn = new Map<string, number>();
@@ -74,6 +75,8 @@ export function simulate(graph: EngineGraph, params: RuntimeParams, input: SimIn
     const qLocal = (rain * v.catchment_m2 * params.runoff_coeff) / SECONDS_PER_HOUR;
     const inAryk = arykIn.get(v.id) ?? 0;
     const inSurf = surfIn.get(v.id) ?? 0;
+    // §18.4: a node may take its own share of the street flow (bridges, assumed street drains)
+    const inlet = v.inlet_fraction ?? params.inlet_fraction;
     const aryk = qLocal + inAryk + inlet * inSurf;
 
     const outs = graph.outgoing.get(v.id) ?? [];
@@ -261,6 +264,55 @@ export function recommend(
       .map((g) => g.id);
     return { ...base, action: 'rebuild', overloaded_edges: overloaded, gap_nodes: gaps };
   });
+}
+
+/**
+ * Where the runoff of a run went (architecture §18.4/§18.5) — mirror of Python `drain_breakdown`.
+ * Not part of the §6.3 result. Summed in node order, so both engines give the same floats:
+ *  - river: to_collector of river outlets (OSM data);
+ *  - collector: assumed street drains, plus the assumed share of boundary outlets
+ *    (to_collector · assumed_capacity_lps / outlet_capacity_lps);
+ *  - boundary: the rest of boundary outlets — aryks continuing beyond the area;
+ *  - street: ponded water, split into street_sink / street_boundary by where it stands.
+ */
+export function drainBreakdown(graph: EngineGraph, result: SimResult): DrainBreakdown {
+  const duration = result.input.duration_min;
+  const sums = { river: 0, collector: 0, boundary: 0 };
+  let streetSink = 0;
+  let streetBoundary = 0;
+  for (const node of graph.nodes) {
+    const r = result.nodes[node.id];
+    if (!r) continue;
+    const toCol = r.to_collector_lps;
+    if (node.outlet_kind === 'boundary' && node.assumed_capacity_lps > 0) {
+      const assumed = node.outlet_capacity_lps > 0 ? (toCol * node.assumed_capacity_lps) / node.outlet_capacity_lps : 0;
+      sums.collector += assumed;
+      sums.boundary += toCol - assumed;
+    } else if (node.outlet_kind !== null) {
+      sums[node.outlet_kind] += toCol;
+    }
+    if (node.is_outlet) streetBoundary += r.ponded_lps;
+    else streetSink += r.ponded_lps;
+  }
+  const m3: DrainVolumes = {
+    river: lpsToM3(sums.river, duration),
+    collector: lpsToM3(sums.collector, duration),
+    boundary: lpsToM3(sums.boundary, duration),
+    street: lpsToM3(streetSink + streetBoundary, duration),
+    street_sink: lpsToM3(streetSink, duration),
+    street_boundary: lpsToM3(streetBoundary, duration),
+  };
+  const runoff = result.totals.runoff_m3;
+  const shareOf = (v: number) => (runoff > 0 ? v / runoff : 0);
+  const share: DrainVolumes = {
+    river: shareOf(m3.river),
+    collector: shareOf(m3.collector),
+    boundary: shareOf(m3.boundary),
+    street: shareOf(m3.street),
+    street_sink: shareOf(m3.street_sink),
+    street_boundary: shareOf(m3.street_boundary),
+  };
+  return { runoff_m3: runoff, m3, share };
 }
 
 /** simulate + recommend: the full §6.3 result. */
