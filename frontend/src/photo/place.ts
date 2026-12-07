@@ -1,13 +1,15 @@
 /**
  * Where a photo belongs on the map and what applying it to the model does.
  *
- * - `pilot`: the point is in the modelled area next to an aryk of the graph: its clog can be set.
- * - `city`: anywhere else in the city: a resident's signal on the map, no simulation
- *   (architecture §16).
+ * - `area`: next to an aryk of the open area: its clog can be set here;
+ * - `other`: inside another built area: open that area, then apply (architecture §18.7);
+ * - `city`: outside every area: a resident's signal on the map, no simulation (§16);
  * - `none`: no point was given.
  */
-import type { BBox, Dataset } from '../data/types';
+import { AREA_IDS } from '../data/areas';
+import type { AreaOutline, Dataset } from '../data/types';
 import type { EngineGraph, LonLat } from '../engine/types';
+import { polylineDistanceM, segmentDistanceM } from '../lib/geo';
 import { clogStory, storyPoints } from '../state/clogStory';
 import type { SimSnapshot } from '../state/simState';
 import type { PhotoLocation } from './contract';
@@ -17,41 +19,33 @@ import type { PhotoLocation } from './contract';
  * (backend/app/photo_rules.py). Used for the manual estimate, when the backend did not locate it.
  */
 export const SNAP_MAX_M = 40;
+/** The backend's tolerance at an area edge: the axis of a shared street is in both areas. */
+export const AREA_EDGE_M = 10;
 
 export type PhotoPlace =
   | { kind: 'none' }
   | { kind: 'city'; at: LonLat }
-  | { kind: 'pilot'; at: LonLat; edgeId: string; distanceM: number | null };
+  | { kind: 'area'; at: LonLat; edgeId: string; distanceM: number | null }
+  | { kind: 'other'; at: LonLat; area: string; edgeId: string | null; distanceM: number | null };
 
-const M_PER_DEG_LAT = 111_320;
-
-/** Distance in metres from `p` to the segment a–b (local equirectangular projection). */
-function toSegmentM(p: LonLat, a: LonLat, b: LonLat): number {
-  const kx = M_PER_DEG_LAT * Math.cos((p[1] * Math.PI) / 180);
-  const ax = (a[0] - p[0]) * kx;
-  const ay = (a[1] - p[1]) * M_PER_DEG_LAT;
-  const bx = (b[0] - p[0]) * kx;
-  const by = (b[1] - p[1]) * M_PER_DEG_LAT;
-  const dx = bx - ax;
-  const dy = by - ay;
-  const len2 = dx * dx + dy * dy;
-  const t = len2 > 0 ? Math.min(1, Math.max(0, -(ax * dx + ay * dy) / len2)) : 0;
-  return Math.hypot(ax + t * dx, ay + t * dy);
+/** What placement needs to know: the open area and the outlines of the other built areas. */
+export interface PlaceContext {
+  area: string;
+  graph: EngineGraph;
+  outline: AreaOutline;
+  /** Other built areas, registry order (the tie-break order of the backend). */
+  others: ReadonlyMap<string, AreaOutline>;
 }
 
 export function nearestAryk(graph: EngineGraph, at: LonLat): { edgeId: string; distanceM: number } | null {
   let best: { edgeId: string; distanceM: number } | null = null;
   for (const aryk of graph.aryks) {
     for (let i = 1; i < aryk.coords.length; i++) {
-      const d = toSegmentM(at, aryk.coords[i - 1] as LonLat, aryk.coords[i] as LonLat);
+      const d = segmentDistanceM(at, aryk.coords[i - 1] as LonLat, aryk.coords[i] as LonLat);
       if (!best || d < best.distanceM) best = { edgeId: aryk.id, distanceM: d };
     }
   }
   return best;
-}
-
-export function insideBBox([w, s, e, n]: BBox, [lon, lat]: LonLat): boolean {
-  return lon >= w && lon <= e && lat >= s && lat <= n;
 }
 
 /** Ray casting; the ring may be open or closed. */
@@ -65,34 +59,49 @@ export function insidePolygon(ring: readonly LonLat[], [x, y]: LonLat): boolean 
   return inside;
 }
 
-const isRing = (v: unknown): v is LonLat[] =>
-  Array.isArray(v) && v.length >= 3 && v.every((p) => Array.isArray(p) && p.length >= 2 && p.every((c) => typeof c === 'number'));
+/** Inside the area outline, or within AREA_EDGE_M of it (as the backend decides). */
+export function insideArea(outline: AreaOutline, at: LonLat): boolean {
+  return insidePolygon(outline.ring, at) || polylineDistanceM(outline.ring, at) <= AREA_EDGE_M;
+}
 
-/** The modelled area: the graph's `meta.frame` (what the backend uses), else its bbox. */
-export function insidePilot(graph: EngineGraph, bbox: BBox, at: LonLat): boolean {
-  const frame = graph.meta.frame;
-  return isRing(frame) ? insidePolygon(frame, at) : insideBBox(bbox, at);
+/** The aryk of the open area a point snaps to, within `maxM`. */
+export function snapToAryk(graph: EngineGraph, at: LonLat, maxM = SNAP_MAX_M): { edgeId: string; distanceM: number } | null {
+  const near = nearestAryk(graph, at);
+  return near && near.distanceM <= maxM ? near : null;
 }
 
 /** Client-side placement (manual estimate, or a point moved after the AI answered). */
-export function locatePlace(graph: EngineGraph, bbox: BBox, at: LonLat | null, maxM = SNAP_MAX_M): PhotoPlace {
+export function locatePlace(ctx: PlaceContext, at: LonLat | null, maxM = SNAP_MAX_M): PhotoPlace {
   if (!at) return { kind: 'none' };
-  if (!insidePilot(graph, bbox, at)) return { kind: 'city', at };
-  const near = nearestAryk(graph, at);
-  return near && near.distanceM <= maxM ? { kind: 'pilot', at, edgeId: near.edgeId, distanceM: near.distanceM } : { kind: 'city', at };
+  if (insideArea(ctx.outline, at)) {
+    const near = snapToAryk(ctx.graph, at, maxM);
+    if (near) return { kind: 'area', at, edgeId: near.edgeId, distanceM: near.distanceM };
+  }
+  for (const [area, outline] of ctx.others) {
+    if (insideArea(outline, at)) return { kind: 'other', at, area, edgeId: null, distanceM: null };
+  }
+  return { kind: 'city', at };
 }
 
 /**
  * Placement from the AI answer. The backend's `location` wins; if it is missing, or names an
  * aryk this build's graph does not have, the point is placed on the client.
  */
-export function placeFromAnalysis(graph: EngineGraph, bbox: BBox, location: PhotoLocation | null, at: LonLat | null): PhotoPlace {
+export function placeFromAnalysis(ctx: PlaceContext, location: PhotoLocation | null, at: LonLat | null): PhotoPlace {
   if (!at) return { kind: 'none' };
-  if (location && !location.in_pilot) return { kind: 'city', at };
-  if (location?.edge_id && graph.arykById.has(location.edge_id)) {
-    return { kind: 'pilot', at, edgeId: location.edge_id, distanceM: location.distance_m };
+  if (!location) return locatePlace(ctx, at);
+  if (!location.in_area || location.area === null) return { kind: 'city', at };
+  if (location.area === ctx.area) {
+    if (location.edge_id && ctx.graph.arykById.has(location.edge_id)) {
+      return { kind: 'area', at, edgeId: location.edge_id, distanceM: location.distance_m };
+    }
+    return locatePlace(ctx, at);
   }
-  return locatePlace(graph, bbox, at);
+  if (AREA_IDS.includes(location.area)) {
+    return { kind: 'other', at, area: location.area, edgeId: location.edge_id, distanceM: location.distance_m };
+  }
+  // an area this build does not have: the point is still placed by what the client knows
+  return locatePlace(ctx, at);
 }
 
 /**

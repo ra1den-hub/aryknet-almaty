@@ -7,7 +7,9 @@
  */
 import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import { Camera, ImagePlus, LoaderCircle, LocateFixed, MapPin, RotateCcw, TriangleAlert, X } from 'lucide-react';
-import type { Dataset } from '../data/types';
+import { AREA_IDS } from '../data/areas';
+import { loadOutline } from '../data/dataset';
+import type { AreaOutline, Dataset } from '../data/types';
 import type { LonLat } from '../engine/types';
 import { useI18n, type MessageKey } from '../i18n/i18n';
 import { useMediaQuery, useReducedMotion } from '../hooks/useMediaQuery';
@@ -16,13 +18,13 @@ import { arykStreet } from '../lib/labels';
 import { analyzePhoto, MANUAL_FALLBACK, PHOTO_API_URL, type PhotoErrorKind } from './api';
 import type { PhotoAnalysis } from './contract';
 import { checkPhotoFile, fileSizeParts, PHOTO_ACCEPT, type PhotoFileProblem } from './file';
-import { locatePlace, placeFromAnalysis, type PhotoPlace } from './place';
+import { locatePlace, placeFromAnalysis, type PhotoPlace, type PlaceContext } from './place';
 import { ManualEstimate } from './ManualEstimate';
 import { VerdictCard } from './VerdictCard';
 import './photo.css';
 
 /** What the map shows for the photo point. */
-export type PhotoPinKind = 'draft' | 'pilot' | 'city';
+export type PhotoPinKind = 'draft' | 'area' | 'other' | 'city';
 export interface PhotoPinState {
   kind: PhotoPinKind;
   /** Caption next to the marker (outside the pilot area), or null. */
@@ -43,6 +45,10 @@ export interface PhotoPanelProps {
   onPoint: (at: LonLat | null) => void;
   onPin: (pin: PhotoPinState) => void;
   onApply: (edgeId: string, k: number, at: LonLat) => void;
+  /** The point is in another built area: open it and apply the clog there. */
+  onApplyElsewhere: (area: string, edgeId: string | null, k: number, at: LonLat) => void;
+  /** Short title of an area ("Алмалинский район"). */
+  areaTitle: (area: string) => string;
   onUndo: (edgeId: string) => void;
   onClose: () => void;
   /** Override for tests and stories; defaults to `VITE_API_URL`. */
@@ -97,10 +103,10 @@ function usePreviewUrl(file: File | null): string | null {
 }
 
 export default function PhotoPanel(props: PhotoPanelProps) {
-  const { id, dataset, clog, point, picking, mobile, onPickStart, onPickCancel, onPoint, onPin, onApply, onUndo, onClose } = props;
+  const { id, dataset, clog, point, picking, mobile, onPickStart, onPickCancel, onPoint, onPin, onApply, onApplyElsewhere, areaTitle, onUndo, onClose } = props;
   const apiUrl = props.apiUrl === undefined ? PHOTO_API_URL : props.apiUrl;
   const { t, lang } = useI18n();
-  const { graph, bbox } = dataset;
+  const { graph } = dataset;
   const touch = useMediaQuery('(pointer: coarse)');
   const reducedMotion = useReducedMotion();
   const headingId = useId();
@@ -119,6 +125,8 @@ export default function PhotoPanel(props: PhotoPanelProps) {
   const [check, setCheck] = useState<Check>({ status: 'idle' });
   const [geo, setGeo] = useState<GeoState>('idle');
   const preview = usePreviewUrl(file);
+  const others = useOtherOutlines(dataset.area, dataset.isMock);
+  const ctx = useMemo<PlaceContext>(() => ({ area: dataset.area, graph, outline: dataset.outline, others }), [dataset.area, graph, dataset.outline, others]);
 
   useEffect(() => {
     alive.current = true;
@@ -148,14 +156,16 @@ export default function PhotoPanel(props: PhotoPanelProps) {
   const manual = file !== null && (aiOff || needsManualK || dailyLimit);
 
   const place = useMemo<PhotoPlace>(() => {
-    if (check.status === 'done' && samePoint(check.at, point)) return placeFromAnalysis(graph, bbox, check.analysis.location, point);
-    return locatePlace(graph, bbox, point);
-  }, [check, point, graph, bbox]);
+    if (check.status === 'done' && samePoint(check.at, point)) return placeFromAnalysis(ctx, check.analysis.location, point);
+    return locatePlace(ctx, point);
+  }, [check, point, ctx]);
 
   // The marker: a draft until there is an answer (AI or manual), then where it belongs.
   const answered = analysis !== null || manual;
   const pinKind: PhotoPinKind = !answered || place.kind === 'none' ? 'draft' : place.kind;
-  const pinCaption = pinKind === 'city' ? t(analysis ? 'photo.place.city' : 'photo.place.cityManual') : null;
+  const otherTitle = place.kind === 'other' ? areaTitle(place.area) : '';
+  const pinCaption =
+    pinKind === 'city' ? t(analysis ? 'photo.place.city' : 'photo.place.cityManual') : pinKind === 'other' ? t('photo.place.otherPin', { area: otherTitle }) : null;
   useEffect(() => {
     onPin({ kind: pinKind, caption: pinCaption });
   }, [onPin, pinKind, pinCaption]);
@@ -235,8 +245,8 @@ export default function PhotoPanel(props: PhotoPanelProps) {
   const size = file ? fileSizeParts(file.size) : null;
   const loading = check.status === 'loading';
   const canSubmit = file !== null && consent && !loading;
-  const street = place.kind === 'pilot' ? arykStreet(graph, place.edgeId, lang) : '';
-  const isApplied = (k: number) => place.kind === 'pilot' && Math.abs((clog[place.edgeId] ?? Number.NaN) - k) < APPLY_EPS;
+  const street = place.kind === 'area' ? arykStreet(graph, place.edgeId, lang) : '';
+  const isApplied = (k: number) => place.kind === 'area' && Math.abs((clog[place.edgeId] ?? Number.NaN) - k) < APPLY_EPS;
 
   const applyBlock = (k: number | null) => (
     <PlaceOutcome
@@ -245,8 +255,13 @@ export default function PhotoPanel(props: PhotoPanelProps) {
       street={street}
       applied={k !== null && isApplied(k)}
       cityText={t(analysis ? 'photo.place.city' : 'photo.place.cityManual')}
-      onApply={() => k !== null && place.kind === 'pilot' && onApply(place.edgeId, k, place.at)}
-      onUndo={() => place.kind === 'pilot' && onUndo(place.edgeId)}
+      otherTitle={otherTitle}
+      onApply={() => {
+        if (k === null) return;
+        if (place.kind === 'area') onApply(place.edgeId, k, place.at);
+        else if (place.kind === 'other') onApplyElsewhere(place.area, place.edgeId, k, place.at);
+      }}
+      onUndo={() => place.kind === 'area' && onUndo(place.edgeId)}
     />
   );
 
@@ -482,18 +497,37 @@ export default function PhotoPanel(props: PhotoPanelProps) {
   );
 }
 
+/** Outlines of the other built areas (small files), for placing a point that is not in this one. */
+function useOtherOutlines(area: string, mock: boolean): ReadonlyMap<string, AreaOutline> {
+  const [outlines, setOutlines] = useState<ReadonlyMap<string, AreaOutline>>(() => new Map());
+  useEffect(() => {
+    if (mock) return undefined;
+    let cancelled = false;
+    const ids = AREA_IDS.filter((id) => id !== area);
+    Promise.all(ids.map((id) => loadOutline(id).then((o) => [id, o] as const)))
+      .then((list) => !cancelled && setOutlines(new Map(list)))
+      // without them a point in another area reads as "city": a signal, never a wrong apply
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [area, mock]);
+  return outlines;
+}
+
 interface PlaceOutcomeProps {
   place: PhotoPlace;
   k: number | null;
   street: string;
   applied: boolean;
   cityText: string;
+  otherTitle: string;
   onApply: () => void;
   onUndo: () => void;
 }
 
-/** What the photo means for the model at its place: apply (pilot), a signal (city) or a hint. */
-function PlaceOutcome({ place, k, street, applied, cityText, onApply, onUndo }: PlaceOutcomeProps) {
+/** What the photo means for the model at its place: apply (here or in its area), a signal (city) or a hint. */
+function PlaceOutcome({ place, k, street, applied, cityText, otherTitle, onApply, onUndo }: PlaceOutcomeProps) {
   const { t } = useI18n();
   // "apply" and "undo" replace each other: keep keyboard focus on the one that appears
   const toggled = useRef(false);
@@ -513,8 +547,20 @@ function PlaceOutcome({ place, k, street, applied, cityText, onApply, onUndo }: 
     );
   }
   const pct = k === null ? '' : fmtNum(k * 100);
+  if (place.kind === 'other') {
+    return (
+      <div className="photo-apply" data-testid="photo-other">
+        <p className="photo-apply__where">
+          <span>{t('photo.place.other', { area: otherTitle })}</span>
+        </p>
+        <button type="button" className="btn btn-primary" onClick={onApply} disabled={k === null} data-testid="photo-apply-elsewhere">
+          {k === null ? t('photo.applyElsewhere', { area: otherTitle }) : `${t('photo.applyElsewhere', { area: otherTitle })} · ${withUnit(pct, t('unit.pct'))}`}
+        </button>
+      </div>
+    );
+  }
   return (
-    <div className="photo-apply" data-testid="photo-pilot">
+    <div className="photo-apply" data-testid="photo-area">
       <p className="photo-apply__where">
         <span>{t('photo.place.pilot', { street })}</span>
         {place.distanceM !== null && <span className="photo-hint num">{t('photo.place.distance', { distance: fmtNum(place.distanceM) })}</span>}

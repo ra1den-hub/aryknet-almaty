@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import pilotRaw from '@data/aryk_graph.geojson';
+import pilotRaw from '@data/areas/pilot/aryk_graph.geojson';
+import almalyRaw from '@data/areas/almaly/aryk_graph.geojson';
+import almalyBoundary from '@data/areas/almaly/boundary.geojson';
 import paramsRaw from '@data/model_params.json';
+import { areaOutline, areaTraits } from '../data/dataset';
 import type { BBox, Dataset } from '../data/types';
 import { indexGraph } from '../engine/graph';
 import { run } from '../engine/graphEngine';
@@ -10,20 +13,34 @@ import { initialSimState, simReducer, toSimInput } from '../state/simState';
 import { analyzePhoto, errorFromResponse, MANUAL_FALLBACK, photoForm, resolveApiUrl, retryAfterSeconds } from './api';
 import { EXPLANATION_MAX, parseAnalysis } from './contract';
 import { checkPhotoFile, PHOTO_MAX_BYTES } from './file';
-import { insidePilot, locatePlace, nearestAryk, photoFrame, placeFromAnalysis, SNAP_MAX_M } from './place';
+import { AREA_EDGE_M, insideArea, locatePlace, nearestAryk, photoFrame, placeFromAnalysis, SNAP_MAX_M, type PlaceContext } from './place';
 
 const params = (paramsRaw as ModelParams).runtime;
 const graph = indexGraph(pilotRaw);
 const bbox = graph.meta.bbox as BBox;
+const outline = areaOutline(graph, bbox, null);
 const dataset: Dataset = {
+  area: 'pilot',
   graph,
   params,
   background: { type: 'FeatureCollection', features: [] },
   buildings: null,
   scenarios: [],
   bbox,
+  outline,
+  traits: areaTraits(graph),
   isMock: false,
 };
+const almaly = indexGraph(almalyRaw);
+const almalyOutline = areaOutline(almaly, almaly.meta.bbox as BBox, almalyBoundary);
+/** The pilot open, Almaly built next to it (registry order: pilot first). */
+const ctx: PlaceContext = { area: 'pilot', graph, outline, others: new Map([['almaly', almalyOutline]]) };
+/** The same from Almaly's side. */
+const almalyCtx: PlaceContext = { area: 'almaly', graph: almaly, outline: almalyOutline, others: new Map([['pilot', outline]]) };
+const ALMALY_EDGE = 'a_n347_n350_R';
+const almalyEdge = almaly.arykById.get(ALMALY_EDGE);
+if (!almalyEdge) throw new Error(`${ALMALY_EDGE} is missing from the almaly graph`);
+const onAlmalyEdge = midpoint(almalyEdge.coords);
 /** The scenario chips' clog: 90 % here floods n024 at 35 mm/h (data/scenarios.json). */
 const EDGE = 'a_n008_n014_R';
 const ZONE = 'n024';
@@ -41,7 +58,7 @@ const ok = {
   k_clog: 0.6,
   confidence: 'medium',
   explanation: 'Лоток забит листвой и пакетами примерно на две трети.',
-  location: { in_pilot: true, edge_id: EDGE, street: 'Назарбаева', distance_m: 12.3 },
+  location: { area: 'pilot', in_area: true, in_pilot: true, edge_id: EDGE, street: 'Назарбаева', distance_m: 12.3 },
   model: 'claude-opus-5-5',
   source: 'ai',
 };
@@ -59,7 +76,16 @@ describe('parseAnalysis', () => {
     expect(a?.classes).toEqual(['leaves', 'litter']);
     expect(a?.k_clog).toBe(0.6);
     expect(a?.confidence).toBe('medium');
-    expect(a?.location).toEqual({ in_pilot: true, edge_id: EDGE, street: 'Назарбаева', distance_m: 12.3 });
+    // the deprecated in_pilot is not read
+    expect(a?.location).toEqual({ area: 'pilot', in_area: true, edge_id: EDGE, street: 'Назарбаева', distance_m: 12.3 });
+    expect(parseAnalysis({ ...ok, location: { in_pilot: true, edge_id: EDGE } })?.location).toBeNull();
+    expect(parseAnalysis({ ...ok, location: { area: null, in_area: false, in_pilot: false, edge_id: null, street: null, distance_m: null } })?.location).toEqual({
+      area: null,
+      in_area: false,
+      edge_id: null,
+      street: null,
+      distance_m: null,
+    });
     expect(a?.model).toBe('claude-opus-5-5');
   });
 
@@ -71,7 +97,7 @@ describe('parseAnalysis', () => {
   });
 
   it('normalises optional parts: k_clog, confidence, location, explanation', () => {
-    const a = parseAnalysis({ verdict: 'flooded', k_clog: 1.7, confidence: 'certain', location: { in_pilot: 'yes' }, explanation: 'x'.repeat(400) });
+    const a = parseAnalysis({ verdict: 'flooded', k_clog: 1.7, confidence: 'certain', location: { in_area: 'yes' }, explanation: 'x'.repeat(400) });
     expect(a?.k_clog).toBe(1);
     expect(a?.confidence).toBe('low');
     expect(a?.location).toBeNull();
@@ -204,32 +230,48 @@ describe('checkPhotoFile', () => {
 });
 
 describe('place of the photo', () => {
-  it('snaps a point on an aryk to that aryk, inside the pilot frame', () => {
+  it('snaps a point on an aryk to that aryk, inside the open area', () => {
     expect(nearestAryk(graph, onEdge)?.distanceM).toBeLessThan(1);
-    const place = locatePlace(graph, bbox, onEdge);
-    expect(place.kind).toBe('pilot');
+    const place = locatePlace(ctx, onEdge);
+    expect(place.kind).toBe('area');
   });
 
-  it('uses the graph frame like the backend, and its 40 m snap', () => {
+  it('uses the graph frame like the backend, its 40 m snap and 10 m edge tolerance', () => {
     expect(SNAP_MAX_M).toBe(40);
+    expect(AREA_EDGE_M).toBe(10);
     const [w, s0] = [bbox[0], bbox[1]];
     // the south-west corner of the bbox is outside the rotated frame
-    expect(insidePilot(graph, bbox, [w + 1e-5, s0 + 1e-5])).toBe(false);
-    expect(insidePilot(graph, bbox, onEdge)).toBe(true);
+    expect(insideArea(outline, [w + 1e-5, s0 + 1e-5])).toBe(false);
+    expect(insideArea(outline, onEdge)).toBe(true);
   });
 
   it('puts a far point on the city map and no point nowhere', () => {
-    expect(locatePlace(graph, bbox, CITY)).toEqual({ kind: 'city', at: CITY });
-    expect(locatePlace(graph, bbox, null)).toEqual({ kind: 'none' });
+    expect(locatePlace(ctx, CITY)).toEqual({ kind: 'city', at: CITY });
+    expect(locatePlace(ctx, null)).toEqual({ kind: 'none' });
+  });
+
+  it('a point in another built area means "open that area"', () => {
+    expect(locatePlace(ctx, onAlmalyEdge)).toEqual({ kind: 'other', at: onAlmalyEdge, area: 'almaly', edgeId: null, distanceM: null });
+    // and from Almaly the same point is right here
+    expect(locatePlace(almalyCtx, onAlmalyEdge)).toMatchObject({ kind: 'area', edgeId: ALMALY_EDGE });
+    // a pilot aryk far from the shared Nazarbayev avenue (the easternmost one, at Dostyk)
+    const east = [...graph.aryks].sort((a, b) => midpoint(b.coords)[0] - midpoint(a.coords)[0])[0];
+    if (!east) throw new Error('empty pilot graph');
+    expect(locatePlace(almalyCtx, midpoint(east.coords))).toMatchObject({ kind: 'other', area: 'pilot' });
   });
 
   it('trusts the backend location, falls back to the client for an unknown edge', () => {
-    const fromAi = placeFromAnalysis(graph, bbox, { in_pilot: true, edge_id: EDGE, street: null, distance_m: 12.3 }, onEdge);
-    expect(fromAi).toEqual({ kind: 'pilot', at: onEdge, edgeId: EDGE, distanceM: 12.3 });
-    expect(placeFromAnalysis(graph, bbox, { in_pilot: false, edge_id: null, street: null, distance_m: null }, onEdge).kind).toBe('city');
-    const unknown = placeFromAnalysis(graph, bbox, { in_pilot: true, edge_id: 'a_missing', street: null, distance_m: 3 }, onEdge);
-    expect(unknown.kind).toBe('pilot');
-    expect(placeFromAnalysis(graph, bbox, null, null)).toEqual({ kind: 'none' });
+    const fromAi = placeFromAnalysis(ctx, { area: 'pilot', in_area: true, edge_id: EDGE, street: null, distance_m: 12.3 }, onEdge);
+    expect(fromAi).toEqual({ kind: 'area', at: onEdge, edgeId: EDGE, distanceM: 12.3 });
+    expect(placeFromAnalysis(ctx, { area: null, in_area: false, edge_id: null, street: null, distance_m: null }, onEdge).kind).toBe('city');
+    const unknown = placeFromAnalysis(ctx, { area: 'pilot', in_area: true, edge_id: 'a_missing', street: null, distance_m: 3 }, onEdge);
+    expect(unknown.kind).toBe('area');
+    expect(placeFromAnalysis(ctx, null, null)).toEqual({ kind: 'none' });
+  });
+
+  it('a backend answer for another area keeps its edge for after the switch', () => {
+    const other = placeFromAnalysis(ctx, { area: 'almaly', in_area: true, edge_id: ALMALY_EDGE, street: 'Дуйсенова', distance_m: 4 }, onAlmalyEdge);
+    expect(other).toEqual({ kind: 'other', at: onAlmalyEdge, area: 'almaly', edgeId: ALMALY_EDGE, distanceM: 4 });
   });
 });
 

@@ -13,8 +13,11 @@ export type PhotoClass = (typeof PHOTO_CLASSES)[number];
 export const CONFIDENCES = ['low', 'medium', 'high'] as const;
 export type Confidence = (typeof CONFIDENCES)[number];
 
+/** `location` of the answer (backend/README.md): the nearest aryk among all built areas. */
 export interface PhotoLocation {
-  in_pilot: boolean;
+  /** Area id from data/areas.json, null outside every area. (`in_pilot` is deprecated and not read.) */
+  area: string | null;
+  in_area: boolean;
   edge_id: string | null;
   street: string | null;
   distance_m: number | null;
@@ -49,9 +52,11 @@ function unique<T>(items: readonly T[]): T[] {
 }
 
 function parseLocation(raw: unknown): PhotoLocation | null {
-  if (!isObject(raw) || typeof raw.in_pilot !== 'boolean') return null;
+  if (!isObject(raw) || typeof raw.in_area !== 'boolean') return null;
+  const area = raw.in_area ? text(raw.area) : null;
   return {
-    in_pilot: raw.in_pilot,
+    area,
+    in_area: area !== null,
     edge_id: text(raw.edge_id),
     street: text(raw.street),
     distance_m: finite(raw.distance_m) && raw.distance_m >= 0 ? raw.distance_m : null,
