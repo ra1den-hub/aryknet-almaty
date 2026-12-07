@@ -302,20 +302,20 @@
     transition: transform 200ms linear;
   }
 
-  /* stage-2 stubs (DESIGN.md §5.8) */
-  .badge-soon {
+  /* «Спросить ArykNet» entry: FAB on desktop, a row in the advice tab on phones */
+  .badge-ai {
     display: inline-block;
     padding: 2px 6px;
-    border: 1px dashed var(--line-control);
+    border: 1px solid var(--water-dim);
     border-radius: var(--r-1);
-    color: var(--text-2);
+    color: var(--water);
     font-size: var(--fs-micro);
     font-weight: var(--fw-semibold);
     line-height: 1.3;
     letter-spacing: 0.06em;
     text-transform: uppercase;
   }
-  .btn-stub {
+  .btn-chat {
     display: inline-flex;
     align-items: center;
     gap: var(--s-2);
@@ -325,22 +325,31 @@
     border-radius: var(--r-2);
     background: var(--bg-2);
     color: var(--text-1);
+    font: inherit;
     font-size: var(--fs-ui);
     font-weight: var(--fw-medium);
-    opacity: 0.7;
-    cursor: default;
+    cursor: pointer;
+    transition: border-color var(--t-fast) var(--ease-out), background var(--t-fast) var(--ease-out);
   }
-  .btn-stub--fab {
+  .btn-chat:hover,
+  .btn-chat[aria-expanded='true'] {
+    border-color: var(--water-dim);
+    background: var(--bg-3);
+  }
+  .btn-chat svg {
+    color: var(--water);
+  }
+  .btn-chat--fab {
     min-block-size: 48px;
     padding-inline: var(--s-3) var(--s-4);
     border-radius: 24px;
     box-shadow: var(--shadow-panel);
   }
-  .btn-stub--row {
+  .btn-chat--row {
     inline-size: 100%;
     min-block-size: var(--h-touch);
   }
-  .btn-stub--row > span:first-of-type {
+  .btn-chat--row > span:first-of-type {
     flex: 1;
     text-align: start;
   }
@@ -1558,6 +1567,22 @@
     inset-block-end: var(--s-3);
     inset-inline-end: var(--s-3);
     z-index: var(--z-panel);
+  }
+  /* the chat panel opens above its button; phones: over the map and the sheet, under the top bar */
+  .chat-panel-anchor {
+    position: absolute;
+    inset-block-end: calc(var(--s-3) + 48px + var(--s-2));
+    inset-inline-end: var(--s-3);
+    z-index: var(--z-panel);
+    display: flex;
+    inline-size: min(var(--card-w), calc(100% - 2 * var(--s-3)));
+    block-size: min(560px, calc(100% - var(--topbar-h) - 2 * var(--s-3) - 48px - var(--s-2)));
+  }
+  .chat-panel-anchor.is-mobile {
+    inset: var(--topbar-h) 0 0;
+    z-index: var(--z-caption);
+    inline-size: auto;
+    block-size: auto;
   }
   .caption-anchor {
     position: absolute;

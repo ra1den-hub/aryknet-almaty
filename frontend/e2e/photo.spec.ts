@@ -211,7 +211,7 @@ test.describe('no server (build without VITE_API_URL, like the static Netlify si
       await page.getByTestId('photo-apply').click();
       const toast = page.locator('.toast').first();
       await expect(toast).toBeVisible();
-      const chat = page.getByTestId('stub-chat');
+      const chat = page.getByTestId('chat-button');
       await expect(chat).toBeVisible();
       const [a, b] = [(await toast.boundingBox())!, (await chat.boundingBox())!];
       const overlaps = a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;

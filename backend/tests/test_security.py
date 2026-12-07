@@ -109,12 +109,9 @@ def test_validation_error_does_not_reflect_large_input(client):
     assert len(r.content) < 4096
 
 
-@pytest.mark.parametrize("path", ["/chat"])  # /analyze-photo: tests/test_photo.py
-def test_stubs_ignore_large_chunked_body(client, path):
-    r = client.post(path, content=_chunks(b"\0" * (4 * MAX_BODY_BYTES)),
-                    headers={"Content-Type": "application/octet-stream"})
-    assert r.status_code == 501
-    assert r.json()["stage"] == 2
+def test_chat_rejects_large_chunked_body(client):  # /analyze-photo: tests/test_photo.py
+    r = client.post("/chat", content=_chunks(b"\0" * (4 * MAX_BODY_BYTES)), headers={"Content-Type": "application/json"})
+    assert r.status_code == 413
 
 
 # ------------------------------------------------------------------ infrastructure config

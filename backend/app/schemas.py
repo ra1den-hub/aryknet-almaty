@@ -133,10 +133,6 @@ class GraphStateResponse(BaseModel):
     scenarios: list[dict[str, Any]] = Field(description="data/areas/<area>/scenarios.json as is")
 
 
-class StageTwoStub(BaseModel):
-    detail: str
-    stage: Literal[2]
-
 
 # ------------------------------------------------------------------ POST /analyze-photo (stage 2)
 
@@ -165,4 +161,49 @@ class PhotoAnalysisResponse(BaseModel):
     explanation: str = Field(max_length=240, description="one or two sentences in Russian, from the model")
     location: PhotoLocation | None = Field(description="null when lat/lon were not sent")
     model: str = Field(description="model that answered (a server-side fallback model if Opus declined)")
+    source: Literal["ai"]
+
+
+# ------------------------------------------------------------------ POST /chat (stage 2)
+
+CHAT_MAX_MESSAGES = 20
+CHAT_MAX_CHARS = 1000
+CHAT_MAX_CLOGS = 200
+
+
+class ChatMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user", "assistant"]
+    content: Annotated[str, Field(min_length=1, max_length=CHAT_MAX_CHARS * 2)]
+
+
+class ChatScenario(BaseModel):
+    """The map state the question is about; the ranges are those of the map controls."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rain_mm_h: Annotated[float, Field(ge=0, le=80, allow_inf_nan=False, strict=True)]
+    duration_min: Annotated[float, Field(ge=5, le=120, allow_inf_nan=False, strict=True)]
+    clog: dict[EdgeId, Clog] = Field(default_factory=dict, max_length=CHAT_MAX_CLOGS)
+
+
+class ChatRequest(BaseModel):
+    """POST /chat body: the dialogue (last message from the user) and the current map scenario."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    messages: list[ChatMessage] = Field(min_length=1, max_length=CHAT_MAX_MESSAGES)
+    scenario: ChatScenario
+    area: AreaId | None = None
+    lang: Literal["ru", "kk"] = "ru"
+
+
+class ChatResponse(BaseModel):
+    reply: str = Field(description="the assistant's answer, plain text")
+    scenario: SimulateInputEcho = Field(description="the scenario the answer talks about: the map applies it")
+    scenario_changed: bool
+    area: str
+    tools_used: list[str]
+    model: str
     source: Literal["ai"]

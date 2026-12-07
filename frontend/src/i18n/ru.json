@@ -5,7 +5,6 @@
   "lang.switch": "Язык интерфейса",
   "lang.ru": "RU",
   "lang.kk": "ҚАЗ",
-
   "hero.kicker": "Алматы, центр",
   "hero.title": "ArykNet",
   "hero.problem": "Забитый арык сегодня — затопленная улица в ливень.",
@@ -23,7 +22,6 @@
   "hero.team.num": "03",
   "hero.team.title": "Команда",
   "hero.team.text": "[имена и роли]",
-
   "map.aria": "Карта арычной сети центра Алматы",
   "map.loading": "Загружаем сеть арыков…",
   "map.loadingArea": "Загружаем карту района…",
@@ -36,9 +34,7 @@
   "map.zoomOut": "Отдалить",
   "map.marker": "Метка на карте",
   "map.attribution.toggle": "Показать или скрыть источники данных",
-
   "panel.aria": "Управление симуляцией",
-
   "rain.title": "Ливень",
   "rain.presets": "Интенсивность, мм/ч",
   "rain.preset.10": "обычный",
@@ -49,7 +45,6 @@
   "rain.summary": "{rain} мм/ч · {duration} мин",
   "rain.expand": "Показать настройки ливня",
   "rain.collapse": "Свернуть настройки ливня",
-
   "unit.mmh": "мм/ч",
   "unit.min": "мин",
   "unit.m3": "м³",
@@ -58,7 +53,6 @@
   "unit.m": "м",
   "unit.km": "км",
   "unit.pct": "%",
-
   "jury.start": "Сценарий для жюри",
   "jury.duration": "40 с",
   "jury.stop": "Остановить",
@@ -83,7 +77,6 @@
   "jury.s7": "ArykNet показывает, что почистить первым",
   "jury.s8": "А при 60 мм/ч чистка уже не спасёт: красным — где нужна перестройка",
   "jury.unavailable": "Для сценария нужен засор из данных — сценарий недоступен",
-
   "totals.title": "Итоги",
   "totals.runoff": "Общий сток",
   "totals.collector": "Ушло в коллектор",
@@ -91,16 +84,13 @@
   "totals.balance": "Коллектор {collector} % · улицы {ponded} %",
   "totals.announce": "Скопилось на улицах {ponded} кубометров, зон подтопления {zones}",
   "totals.peek": "На улицах {ponded} м³ · зон {zones}",
-
   "tabs.aria": "Зоны и рекомендации",
   "tabs.zones": "Зоны ({n})",
   "tabs.recs": "Рекомендации ({n})",
-
   "zones.empty": "При таком ливне подтоплений нет",
   "zones.kind.sink": "Низина · приток {inflow} л/с",
   "zones.kind.outlet": "Перегруз коллектора на выходе из района · {inflow} л/с",
   "zones.marker": "Зона подтопления, {label}, {volume} кубометров",
-
   "recs.empty": "Рекомендаций нет — сеть справляется",
   "recs.clean": "Почистить",
   "recs.rebuild": "Перестроить",
@@ -115,7 +105,6 @@
   "recs.marker.clean": "Почистить арык: {street}",
   "recs.marker.rebuild": "Перестроить: {street}",
   "recs.at": "у {label}",
-
   "card.title": "{street}, сегмент {id}",
   "card.close": "Закрыть карточку сегмента",
   "card.source.osm": "OSM",
@@ -144,7 +133,6 @@
   "card.clog.slider": "k_clog",
   "card.reset": "Сбросить",
   "card.empty": "Выберите арык на карте или строку в списке, чтобы увидеть сегмент",
-
   "width.narrow": "узкий",
   "width.medium": "средний",
   "width.wide": "широкий",
@@ -154,9 +142,7 @@
   "type.open": "открытый",
   "type.concreted": "бетонный, открытый",
   "type.pipe": "труба под дорогой",
-
   "clog.marker": "Засор {pct} %, {street}",
-
   "legend.title": "Легенда",
   "legend.toggle": "Свернуть или развернуть легенду",
   "legend.load": "Загрузка арыка",
@@ -170,12 +156,31 @@
   "legend.slope": "уклон: юг → север",
   "legend.collapsed": "Легенда · упрощённая модель",
   "disclaimer": "Модель упрощённая и показывает приоритеты, а не точные объёмы. Часть арыков сгенерирована вдоль улиц по предположению, см. легенду.",
-
-  "stub.soon": "скоро",
-  "stub.chat": "Спросить ArykNet",
-  "stub.chat.toast": "Чат с ArykNet появится на этапе 2",
-  "stub.title": "Этап 2",
-
+  "chat.title": "Спросить ArykNet",
+  "chat.badge": "ИИ",
+  "chat.close": "Закрыть чат",
+  "chat.restart": "Новый вопрос",
+  "chat.intro": "Спросите про ливни и арыки этого района. ArykNet сам поставит засор или ливень, прогонит ту же модель и покажет результат на карте.",
+  "chat.suggest.clog": "Что будет, если арык на Назарбаева между Курмангазы и Шевченко забьётся листвой на 90 %?",
+  "chat.suggest.rain": "При каком ливне на чистой сети появляются первые подтопления?",
+  "chat.suggest.first": "Какие арыки почистить первыми при ливне 60 мм/ч?",
+  "chat.input.label": "Ваш вопрос",
+  "chat.input.placeholder": "Например: что если ливень 50 мм/ч идёт час?",
+  "chat.send": "Отправить",
+  "chat.loading": "ArykNet считает по модели…",
+  "chat.note": "Отвечает Claude, цифры — из модели ArykNet. Вопрос и сценарий уходят на сервер и не хранятся.",
+  "chat.map.changed": "Сценарий на карте обновлён.",
+  "chat.map.undo": "Вернуть как было",
+  "chat.map.undone": "Прежний сценарий возвращён.",
+  "chat.error.unavailable": "Ассистенту нужен сервер ArykNet, а в этой версии сайта он не подключён. Карта и модель работают без него.",
+  "chat.error.offline": "Нет связи с сервером. Проверьте интернет и отправьте ещё раз.",
+  "chat.error.timeout": "Ответ не пришёл вовремя. Отправьте вопрос ещё раз.",
+  "chat.error.rate_limited": "Слишком много вопросов подряд. Подождите минуту.",
+  "chat.error.busy": "Сервер сейчас занят. Попробуйте через несколько секунд.",
+  "chat.error.daily_limit": "Лимит вопросов на сегодня исчерпан. Завтра снова можно.",
+  "chat.error.ai_failed": "ИИ сейчас не ответил. Попробуйте ещё раз.",
+  "chat.error.ai_refused": "ИИ отказался отвечать на этот вопрос. Переформулируйте его про арыки и ливни.",
+  "chat.error.server": "Что-то пошло не так на сервере. Попробуйте ещё раз.",
   "photo.open": "Проверить фото арыка",
   "photo.title": "Проверить фото арыка",
   "photo.close": "Закрыть проверку фото",
@@ -291,23 +296,19 @@
   "photo.marker": "Место фото арыка",
   "photo.marker.pilot": "Фото арыка",
   "photo.again": "Проверить другое фото",
-
   "sheet.handle": "Размер панели",
   "sheet.tab.rain": "Ливень",
   "sheet.tab.totals": "Итоги",
   "sheet.tab.advice": "Советы",
   "sheet.tab.segment": "Сегмент",
-
   "toast.close": "Закрыть уведомление",
   "nav.home": "На главную",
-
   "scenario.title": "Сценарии",
   "scenario.clean_10": "Чисто, 10 мм/ч",
   "scenario.clean_35": "Чисто, 35 мм/ч",
   "scenario.clog_south_35": "Засор выше по склону",
   "scenario.clean_60": "Чисто, 60 мм/ч",
   "scenario.reset": "Сбросить засоры",
-
   "area.nav": "Район",
   "area.pilot.topbar": "Центр Алматы",
   "area.change": "Сменить район: {title}",

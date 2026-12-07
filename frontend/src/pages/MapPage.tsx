@@ -27,7 +27,8 @@ import { RainPanel } from '../components/RainPanel';
 import { ScenarioChips } from '../components/ScenarioChips';
 import { ResultTabs, recTarget, type ResultTab } from '../components/ResultTabs';
 import { SegmentCard } from '../components/SegmentCard';
-import { ChatStub } from '../components/StageTwoStubs';
+import { ChatButton } from '../components/StageTwoStubs';
+import type { ChatScenario } from '../chat/api';
 import { PhotoButton } from '../components/PhotoButton';
 import { TopBar } from '../components/TopBar';
 import { TotalsPanel } from '../components/TotalsPanel';
@@ -40,6 +41,7 @@ import { photoFrame, snapToAryk } from '../photo/place';
 const MapView = lazy(() => import('../map/MapView').then((m) => ({ default: m.MapView })));
 // The photo check is its own chunk, loaded on the first open (or on hover of its button).
 const PhotoPanel = lazy(() => import('../photo/PhotoPanel'));
+const ChatPanel = lazy(() => import('../chat/ChatPanel'));
 
 type LoadState =
   | { status: 'loading'; area: string }
@@ -220,6 +222,7 @@ const CAPTION_RESERVE = 88;
 const ZONE_MARKER_ROOM = 64;
 const DEBOUNCE_MS = 120;
 const PHOTO_PANEL_ID = 'photo-panel';
+const CHAT_PANEL_ID = 'chat-panel';
 /** Camera zoom on a point from the map or geolocation: street level, the aryks are visible. */
 const PHOTO_POINT_ZOOM = 16;
 /** A photo outside the pilot area: the city around it. */
@@ -388,7 +391,20 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
   );
 
   // --- photo check -------------------------------------------------------------------------
+  // --- «Спросить ArykNet» (lazy panel; answers that change the scenario are applied here) -----
+  const [chatOpen, setChatOpen] = useState(false);
+  const chatScenario = useMemo<ChatScenario>(() => ({ rain_mm_h: sim.rain, duration_min: sim.duration, clog: sim.clog }), [sim.rain, sim.duration, sim.clog]);
+  const applyChatScenario = useCallback((scenario: ChatScenario) => {
+    dispatch({
+      type: 'restore',
+      snapshot: { rain: normalizeRain(scenario.rain_mm_h), duration: normalizeDuration(scenario.duration_min), clog: scenario.clog, scenarioId: null },
+    });
+    dispatch({ type: 'select', selection: null });
+  }, []);
+  const closeChat = useCallback(() => setChatOpen(false), []);
+
   const togglePhoto = useCallback(() => {
+    setChatOpen(false);
     if (!photoOpen || photoHidden) {
       setPhotoOpen(true);
       setPhotoHidden(false);
@@ -405,6 +421,13 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
     setPhotoPoint(null);
     photoButtonRef.current?.focus();
   }, []);
+  const toggleChat = useCallback(() => {
+    setChatOpen((open) => {
+      // one side panel at a time: the photo check folds away (its state is kept)
+      if (!open && photoOpen) setPhotoHidden(true);
+      return !open;
+    });
+  }, [photoOpen]);
 
   const startPicking = useCallback(() => {
     setPicking(true);
@@ -736,6 +759,13 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
       </Suspense>
     </div>
   ) : null;
+  const chatPanel = chatOpen ? (
+    <div className={`chat-panel-anchor ${mobile ? 'is-mobile' : ''}`}>
+      <Suspense fallback={null}>
+        <ChatPanel key={dataset.area} id={CHAT_PANEL_ID} mobile={mobile} area={dataset.area} scenario={chatScenario} onScenario={applyChatScenario} onClose={closeChat} />
+      </Suspense>
+    </div>
+  ) : null;
   const pickHint =
     picking && mobile ? (
       <div className="pick-hint" role="status" data-testid="photo-pick-hint">
@@ -828,7 +858,7 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
                 <ResultTabs {...tabsProps} only="recs" />
                 <div className="stub-rows">
                   <PhotoButton variant="row" expanded={photoVisible} controls={PHOTO_PANEL_ID} onClick={togglePhoto} />
-                  <ChatStub variant="row" />
+                  <ChatButton variant="row" expanded={chatOpen} controls={CHAT_PANEL_ID} onClick={toggleChat} />
                 </div>
               </div>
             )}
@@ -837,6 +867,7 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
         </BottomSheet>
         {pickHint}
         {photoPanel}
+        {chatPanel}
         {loader}
         {map}
         {liveArea}
@@ -866,8 +897,9 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
       <div className="legend-anchor" ref={setLegendAnchor}>
         <Legend defaultOpen={false} drains={legendDrains} />
       </div>
+      {chatPanel}
       <div className="chat-anchor">
-        <ChatStub />
+        <ChatButton expanded={chatOpen} controls={CHAT_PANEL_ID} onClick={toggleChat} />
       </div>
       {caption && (
         <div className="caption-anchor" ref={setCaptionAnchor}>
