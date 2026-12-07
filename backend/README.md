@@ -88,7 +88,7 @@ CORS: только `http://localhost:5173`, `http://127.0.0.1:5173` и `http://l
 |---|---|---|
 | 403 | `origin_not_allowed` | есть заголовок `Origin`, и он не из списка CORS (защита от CSRF: multipart — «простой» запрос без preflight). Без `Origin` (curl, скрипты) запрос проходит |
 | 413 | `photo_too_large` | фото > 8 МиБ или тело > 8 МиБ + 64 КиБ: по `Content-Length` сразу, иначе по реально полученным байтам |
-| 415 | `unsupported_image` | не JPEG/PNG/WebP по сигнатуре, не декодируется Pillow (`verify()` + полное декодирование), больше 40 Мп (decompression bomb), пустой файл |
+| 415 | `unsupported_image` | не JPEG/PNG/WebP по сигнатуре (MPO — двухкадровый JPEG некоторых телефонов — принимается как JPEG, берётся кадр 0), не декодируется Pillow, больше пикселей, чем допускает формат (JPEG — 40 Мп, PNG — 24 Мп, WebP — 16 Мп: защита от decompression bomb), пустой файл |
 | 422 | `[{"loc": ["body", "consent"], ...}]` и др. | нет согласия или не `true`; `lat`/`lon` не число, вне диапазона, `NaN`/`inf`, только одно из двух; нет `photo`; лишнее поле; не multipart |
 | 429 | `rate_limited` / `busy` / `daily_limit_reached` | больше 10 запросов в минуту с IP / больше 4 анализов одновременно / исчерпан суточный бюджет `ARYKNET_PHOTO_DAILY_LIMIT`. Есть `Retry-After` (секунды) |
 | 502 | `photo_ai_upstream_error` / `photo_ai_refused` / `photo_ai_bad_output` | ошибка API или сети / отказ модели (`stop_reason: "refusal"`, в том числе после fallback) / ответ не прошёл схему. Детали — только в логе backend |
