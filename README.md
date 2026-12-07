@@ -155,7 +155,7 @@ docs/       architecture.md, model_card.md, DATA_SOURCES.md, SECURITY.md
 
 ## Данные и лицензии
 
-- Код — [GNU AGPL-3.0](LICENSE) (этап 2 использует Ultralytics YOLO под AGPL).
+- Код — [GNU AGPL-3.0](LICENSE): кто разворачивает изменённую версию как сервис, обязан открыть её код.
 - Карта — © участники OpenStreetMap, [ODbL](https://www.openstreetmap.org/copyright).
 - Высоты — SRTM 30 м через OpenTopoData.
 
