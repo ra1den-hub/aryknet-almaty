@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from app.paths import DATA_DIR, GRAPH_FILE, PARAMS_FILE
+from app.paths import AREAS_FILE, BUILDINGS_FILE, GRAPH_FILE, PARAMS_FILE, STREETS_FILE
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "build_graph.py"
@@ -111,21 +111,21 @@ def test_committed_graph_format(graph):
 
 
 def test_streets_file_has_river(graph):
-    streets = json.loads((DATA_DIR / "streets.geojson").read_text(encoding="utf-8"))
+    streets = json.loads(STREETS_FILE.read_text(encoding="utf-8"))
     kinds = {f["properties"]["kind"] for f in streets["features"]}
     assert kinds == {"street", "river"}
 
 
 def _cached_queries(bg) -> bool:
     """True when every Overpass answer the pilot build needs is in scripts/.cache."""
-    areas = json.loads((DATA_DIR / "areas.json").read_text(encoding="utf-8"))
+    areas = json.loads(AREAS_FILE.read_text(encoding="utf-8"))
     b = bg.Builder("pilot", areas, json.loads(PARAMS_FILE.read_text(encoding="utf-8")), offline=True)
     return all(bg._cache_path("overpass", q).exists() for q in (b.query(), b.buildings_query()))
 
 
 @pytest.fixture(scope="module")
 def buildings():
-    return json.loads((DATA_DIR / "buildings.geojson").read_text(encoding="utf-8"))
+    return json.loads(BUILDINGS_FILE.read_text(encoding="utf-8"))
 
 
 def _rings(geom):
@@ -201,5 +201,5 @@ def test_offline_rebuild_is_byte_identical(bg, tmp_path):
     subprocess.run([sys.executable, str(SCRIPT), "--area", "pilot", "--offline", "--out", str(out),
                     "--streets-out", str(sout), "--buildings-out", str(bout)], check=True, capture_output=True)
     assert out.read_bytes() == GRAPH_FILE.read_bytes()
-    assert sout.read_bytes() == (DATA_DIR / "streets.geojson").read_bytes()
-    assert bout.read_bytes() == (DATA_DIR / "buildings.geojson").read_bytes()
+    assert sout.read_bytes() == STREETS_FILE.read_bytes()
+    assert bout.read_bytes() == BUILDINGS_FILE.read_bytes()

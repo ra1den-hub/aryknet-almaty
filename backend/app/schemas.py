@@ -122,9 +122,9 @@ class HealthResponse(BaseModel):
 
 
 class GraphStateResponse(BaseModel):
-    graph: dict[str, Any] = Field(description="data/aryk_graph.geojson as is")
+    graph: dict[str, Any] = Field(description="data/areas/<area>/aryk_graph.geojson as is")
     params: dict[str, Any] = Field(description="data/model_params.json as is")
-    scenarios: list[dict[str, Any]] = Field(description="data/scenarios.json as is")
+    scenarios: list[dict[str, Any]] = Field(description="data/areas/<area>/scenarios.json as is")
 
 
 class StageTwoStub(BaseModel):

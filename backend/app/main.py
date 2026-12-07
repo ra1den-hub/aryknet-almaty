@@ -23,7 +23,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from . import graph_engine as ge
 from . import photo_ai
 from .multipart_mem import FieldSpec, FormError, FormTooLarge, read_form
-from .paths import GRAPH_FILE, PARAMS_FILE, SCENARIOS_FILE
+from .paths import GRAPH_NAME, PARAMS_FILE, SCENARIOS_NAME, area_file, area_ids, default_area, is_built
 from .photo import build_response
 from .photo_image import MAX_PHOTO_BYTES, UnsupportedImage, validate_and_sanitize
 from .photo_limits import PhotoLimiter
@@ -121,18 +121,35 @@ class BodyLimit:
         await self.app(scope, limited_receive, send)
 
 
-class _State:
-    def __init__(self) -> None:
-        self.graph_json: dict[str, Any] = json.loads(GRAPH_FILE.read_text(encoding="utf-8"))
-        self.params: dict[str, Any] = json.loads(PARAMS_FILE.read_text(encoding="utf-8"))
-        self.scenarios: list[dict[str, Any]] = json.loads(SCENARIOS_FILE.read_text(encoding="utf-8"))
+class _Area:
+    """One built area: its graph, scenarios and aryk index (architecture §18.3)."""
+
+    def __init__(self, area_id: str) -> None:
+        self.id = area_id
+        # Both files are required once the area is built: a missing scenarios.json is an error.
+        self.graph_json: dict[str, Any] = json.loads(area_file(area_id, GRAPH_NAME).read_text(encoding="utf-8"))
+        self.scenarios: list[dict[str, Any]] = json.loads(
+            area_file(area_id, SCENARIOS_NAME).read_text(encoding="utf-8"))
         self.graph = ge.load_graph(self.graph_json)
         self.aryk_index = ArykIndex(self.graph_json)
 
 
+class _State:
+    def __init__(self) -> None:
+        self.params: dict[str, Any] = json.loads(PARAMS_FILE.read_text(encoding="utf-8"))
+        # areas.json order is kept: it is the photo attachment priority (pilot first).
+        self.areas: dict[str, _Area] = {a: _Area(a) for a in area_ids() if is_built(a)}
+        self.default = default_area()
+        if self.default not in self.areas:
+            raise RuntimeError(f"default area {self.default!r} is not built (no {GRAPH_NAME})")
+
+    def area(self, area_id: str | None = None) -> _Area:
+        return self.areas[area_id or self.default]
+
+
 @lru_cache(maxsize=1)
 def state() -> _State:
-    """Graph, parameters and scenarios are read once; the server keeps no other state."""
+    """Areas, parameters and scenarios are read once; the server keeps no other state."""
     return _State()
 
 
@@ -220,24 +237,26 @@ def _validation_error(loc: list[Any], msg: str, value: Any) -> JSONResponse:
 @app.get("/health", response_model=HealthResponse)
 def health() -> dict[str, Any]:
     st = state()
-    return {"status": "ok", "model_version": ge.MODEL_VERSION, "area": st.graph.meta.get("area", "")}
+    return {"status": "ok", "model_version": ge.MODEL_VERSION, "area": st.default}
 
 
 @app.get("/graph-state", response_model=GraphStateResponse)
 def graph_state() -> dict[str, Any]:
     st = state()
-    return {"graph": st.graph_json, "params": st.params, "scenarios": st.scenarios}
+    area = st.area()
+    return {"graph": area.graph_json, "params": st.params, "scenarios": area.scenarios}
 
 
 @app.post("/simulate", response_model=SimulateResponse, responses={422: {"description": "Invalid input"}})
 def simulate(body: SimulateRequest):
     st = state()
+    area = st.area()
     for eid in body.clog:
-        if eid not in st.graph.aryks:
+        if eid not in area.graph.aryks:
             return _validation_error(["body", "clog", eid], "unknown edge id", eid)
     inp = {"rain_mm_h": body.rain_mm_h, "duration_min": body.duration_min, "clog": dict(body.clog)}
     try:
-        return ge.run(st.graph, st.params, inp)
+        return ge.run(area.graph, st.params, inp)
     except ge.EngineInputError as exc:  # defensive: pydantic already enforces the ranges
         raise RequestValidationError([{"type": "value_error", "loc": ["body"], "msg": str(exc)}]) from exc
 
@@ -355,7 +374,7 @@ async def analyze_photo(
     finally:
         photo_limiter.leave()
 
-    location = state().aryk_index.locate(*coords) if coords else None
+    location = state().area().aryk_index.locate(*coords) if coords else None
     return build_response(ai, location)
 
 

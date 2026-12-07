@@ -1,6 +1,6 @@
 # ArykNet backend (этап 1 + анализ фото этапа 2)
 
-FastAPI без БД: граф, параметры и сценарии читаются из `../data/` один раз при старте. Единственное состояние в памяти — счётчики лимитов `/analyze-photo`. Модель — `app/graph_engine.py` (только stdlib), контракт — `docs/architecture.md` §6.3 и §7, Pydantic-схемы — `app/schemas.py`.
+FastAPI без БД: графы районов (`../data/areas/<id>/`, список — `../data/areas.json`), параметры и сценарии читаются один раз при старте. Единственное состояние в памяти — счётчики лимитов `/analyze-photo`. Модель — `app/graph_engine.py` (только stdlib), контракт — `docs/architecture.md` §6.3 и §7, Pydantic-схемы — `app/schemas.py`.
 
 ## Команды
 

@@ -43,11 +43,14 @@ def build_cases() -> list[dict[str, Any]]:
     for case in TOY_CASES:
         cases.append({"id": case["id"], "graph": "toy", "input": case["input"],
                       "output": ge.run(toy, params, case["input"])})
-    if GRAPH_FILE.exists() and SCENARIOS_FILE.exists():
-        pilot = ge.load_graph_file(GRAPH_FILE)
-        for sc in _load_json(SCENARIOS_FILE):
-            inp = {"rain_mm_h": sc["rain_mm_h"], "duration_min": sc["duration_min"], "clog": sc["clog"]}
-            cases.append({"id": sc["id"], "graph": "pilot", "input": inp, "output": ge.run(pilot, params, inp)})
+    # A missing pilot file is an error, not a reason to write a golden without the pilot.
+    for path in (GRAPH_FILE, SCENARIOS_FILE):
+        if not path.is_file():
+            raise SystemExit(f"missing pilot data file: {path}")
+    pilot = ge.load_graph_file(GRAPH_FILE)
+    for sc in _load_json(SCENARIOS_FILE):
+        inp = {"rain_mm_h": sc["rain_mm_h"], "duration_min": sc["duration_min"], "clog": sc["clog"]}
+        cases.append({"id": sc["id"], "graph": "pilot", "input": inp, "output": ge.run(pilot, params, inp)})
     return cases
 
 

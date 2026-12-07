@@ -2,8 +2,9 @@
 # requires-python = ">=3.12"
 # dependencies = ["httpx>=0.27"]
 # ///
-"""Build the ArykNet graph: OSM (Overpass) + SRTM elevations -> data/aryk_graph.geojson, data/streets.geojson,
-and building footprints for the offline basemap -> data/buildings.geojson.
+"""Build the ArykNet graph of one area: OSM (Overpass) + SRTM elevations -> data/areas/<id>/aryk_graph.geojson,
+data/areas/<id>/streets.geojson and, where the area wants them, building footprints for the offline basemap
+-> data/areas/<id>/buildings.geojson.
 
 Usage:
     uv run scripts/build_graph.py --area pilot            # network, raw answers cached in scripts/.cache/
@@ -1176,15 +1177,15 @@ def self_check(graph: dict[str, Any]) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--area", default="pilot", choices=["pilot", "strict"])
+    areas = json.loads((DATA / "areas.json").read_text(encoding="utf-8"))
+    ap.add_argument("--area", default=areas["default"], choices=list(areas["areas"]))
     ap.add_argument("--offline", action="store_true", help="use only scripts/.cache, no network")
-    ap.add_argument("--out", type=Path, default=None, help="output graph path (default data/aryk_graph.geojson)")
+    ap.add_argument("--out", type=Path, default=None, help="output graph path (default data/areas/<area>/aryk_graph.geojson)")
     ap.add_argument("--params", type=Path, default=DATA / "model_params.json", help="model parameters (calibration runs)")
-    ap.add_argument("--streets-out", type=Path, default=None, help="default data/streets.geojson")
-    ap.add_argument("--buildings-out", type=Path, default=None, help="default data/buildings.geojson")
+    ap.add_argument("--streets-out", type=Path, default=None, help="default data/areas/<area>/streets.geojson")
+    ap.add_argument("--buildings-out", type=Path, default=None, help="default data/areas/<area>/buildings.geojson")
     args = ap.parse_args(argv)
 
-    areas = json.loads((DATA / "areas.json").read_text(encoding="utf-8"))
     params = json.loads(args.params.read_text(encoding="utf-8"))
     b = Builder(args.area, areas, params, args.offline)
     b.load_osm()
@@ -1200,9 +1201,11 @@ def main(argv: list[str] | None = None) -> int:
     for nid, sts in sorted(b.outlet_streets.items()):
         log(f"outlet {nid}: continues along {sts or '-'}")
 
-    out = args.out or DATA / "aryk_graph.geojson"
-    sout = args.streets_out or DATA / "streets.geojson"
-    bout = args.buildings_out or DATA / "buildings.geojson"
+    area_dir = DATA / "areas" / b.area_id
+    area_dir.mkdir(parents=True, exist_ok=True)
+    out = args.out or area_dir / "aryk_graph.geojson"
+    sout = args.streets_out or area_dir / "streets.geojson"
+    bout = args.buildings_out or area_dir / "buildings.geojson"
     out.write_text(dump_fc(graph), encoding="utf-8")
     sout.write_text(dump_fc(display), encoding="utf-8")
     bout.write_text(dump_fc(buildings), encoding="utf-8")
