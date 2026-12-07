@@ -12,7 +12,7 @@ import { useIsMobile, useIsTablet, useMediaQuery, useReducedMotion } from '../ho
 import { fmtNum } from '../lib/format';
 import type { MapHandle, PhotoPin } from '../map/MapView';
 import { initialSimState, simReducer, toSimInput } from '../state/simState';
-import { clogStory, storyPoints } from '../state/clogStory';
+import { allStoryPoints, clogStory } from '../state/clogStory';
 import { useJuryScenario } from '../state/useJuryScenario';
 import { BottomSheet, snapHeight, type SheetSnap } from '../components/BottomSheet';
 import { JuryButton } from '../components/JuryButton';
@@ -411,9 +411,9 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
       hasClogs={Object.values(sim.clog).some((k) => k > 0)}
       onApply={(scenario) => {
         dispatch({ type: 'applyScenario', scenario });
-        // Frame the whole story: the clog, the surface path and the zone it floods.
+        // Frame the whole story: the clogs, the surface path and the zones they flood.
         const story = clogStory(dataset, scenario);
-        if (story) mapRef.current?.fitPoints(storyPoints(story));
+        if (story) mapRef.current?.fitPoints(allStoryPoints(story));
       }}
       onReset={() => dispatch({ type: 'resetAllClogs' })}
       disabled={locked}
