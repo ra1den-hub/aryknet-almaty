@@ -179,10 +179,8 @@ test.describe('no server (build without VITE_API_URL, like the static Netlify si
       await expect(page.getByTestId('photo-applied')).toBeVisible();
     });
 
-    // BUG-04: at 768 the toast ("Засор применён...") sits over the "Спросить ArykNet" button.
-    // Expected to fail until fixed; drop test.fail() then.
+    // BUG-04 regression: at 768 the toast ("Засор применён...") must not cover the "Спросить ArykNet" button.
     test('toast after apply does not cover the chat button', async ({ page }) => {
-      test.fail(true, 'BUG-04: toast covers the chat button at 768');
       await openMap(page);
       await page.getByTestId('photo-open').click();
       await page.getByTestId('photo-file').setInputFiles(PHOTO);

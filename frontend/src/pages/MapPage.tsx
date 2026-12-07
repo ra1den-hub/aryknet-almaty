@@ -14,7 +14,7 @@ import type { MapHandle, PhotoPin } from '../map/MapView';
 import { initialSimState, simReducer, toSimInput } from '../state/simState';
 import { allStoryPoints, clogStory } from '../state/clogStory';
 import { useJuryScenario } from '../state/useJuryScenario';
-import { BottomSheet, PEEK_PX, snapHeight, type SheetSnap } from '../components/BottomSheet';
+import { BottomSheet, snapHeight, type SheetSnap } from '../components/BottomSheet';
 import { JuryButton } from '../components/JuryButton';
 import { JuryCaption } from '../components/JuryCaption';
 import { MapLoader } from '../components/MapLoader';
@@ -301,15 +301,15 @@ function MapScreen({ dataset }: { dataset: Dataset }) {
     if (photoPoint) mapRef.current?.flyTo(photoPoint, { zoom: PHOTO_CITY_ZOOM });
   }, [photoPoint]);
 
-  // Phones: toasts sit above the folded sheet; they live outside the page, so the room is put on the root.
+  // Toasts sit where captions do: above the folded sheet on phones, above the legend and the chat FAB
+  // elsewhere. They live outside the page, so the offset is put on the root.
   useEffect(() => {
-    if (!mobile) return undefined;
     const root = document.documentElement;
-    root.style.setProperty('--sheet-peek', `${PEEK_PX}px`);
+    root.style.setProperty('--toasts-bottom', `${captionBottom}px`);
     return () => {
-      root.style.removeProperty('--sheet-peek');
+      root.style.removeProperty('--toasts-bottom');
     };
-  }, [mobile]);
+  }, [captionBottom]);
 
   const undoPhotoClog = useCallback((edgeId: string) => dispatch({ type: 'resetClog', edgeId }), []);
 

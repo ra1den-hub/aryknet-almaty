@@ -1147,7 +1147,8 @@
   .toasts {
     position: fixed;
     inset-inline: 0;
-    inset-block-end: var(--s-6);
+    /* above the bottom actions (sheet, legend, chat FAB); --toasts-bottom is put on the root by the map page */
+    inset-block-end: var(--toasts-bottom, var(--s-6));
     z-index: var(--z-toast);
     display: flex;
     flex-direction: column;
@@ -1155,10 +1156,6 @@
     gap: var(--s-2);
     padding-inline: var(--s-3);
     pointer-events: none;
-  }
-  /* phones: above the folded sheet (--sheet-peek is put on the root by the map page) */
-  :root:has(.map-page.is-mobile) .toasts {
-    inset-block-end: calc(var(--sheet-peek) + var(--s-3));
   }
   .toast {
     display: flex;
