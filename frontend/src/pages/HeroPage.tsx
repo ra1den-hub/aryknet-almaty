@@ -5,6 +5,9 @@ import { HeroCanvas } from '../components/HeroCanvas';
 import { LangSwitch } from '../components/LangSwitch';
 import { preloadMap } from '../map/preload';
 
+/** Team «ЛарпГабен» (README): names stay as written, in every language. */
+const TEAM = ['Серикулы Айсултан', 'Садвакасова Адина', 'Брянцев Леон'] as const;
+
 export default function HeroPage() {
   const { t } = useI18n();
   return (
@@ -68,7 +71,13 @@ export default function HeroPage() {
             <span className="strip__num num">{t('hero.team.num')}</span>
             {t('hero.team.title')}
           </h2>
-          <p className="strip__placeholder">{t('hero.team.text')}</p>
+          <p className="strip__team">{t('hero.team.text')}</p>
+          <ul className="strip__members" data-testid="hero-team">
+            {TEAM.map((name) => (
+              <li key={name}>{name}</li>
+            ))}
+          </ul>
+          <p className="strip__note">{t('hero.team.note')}</p>
         </article>
       </section>
     </main>

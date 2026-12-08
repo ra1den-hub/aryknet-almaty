@@ -1394,8 +1394,21 @@
     gap: var(--s-1);
     padding-inline-start: 1.25em;
   }
-  .strip__placeholder {
+  .strip__team {
+    color: var(--text-1);
+    font-weight: var(--fw-medium);
+  }
+  .strip__members {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    padding: 0;
+    list-style: none;
+  }
+  .strip__note {
     color: var(--text-3);
+    font-size: var(--fs-micro);
+    line-height: 1.4;
   }
   @media (min-width: 768px) {
     .hero {
