@@ -409,7 +409,7 @@ docker compose up --build                            # frontend :5173, backend :
 
 - CARTO отказался работать без ключа (водяной знак на тайлах), поэтому растровой подложки нет.
 - Под локальным стилем лежит **векторная подложка OpenFreeMap** (`https://tiles.openfreemap.org/planet`, схема OpenMapTiles, без ключа). Рисуются только слои fill/line теми же цветами, что и локальные улицы и здания, без glyphs и sprites. Подложка добавляется после события `load`, поэтому первый кадр её не ждёт. Без сети она тихо скрывается. Флаг сборки `VITE_BASEMAP=off|openfreemap`, по умолчанию `openfreemap`.
-- **CSP:** `connect-src 'self' https://tiles.openfreemap.org` (`frontend/public/_headers`, `frontend/nginx.conf`). Это базовый набор; `Permissions-Policy: geolocation=(self)` (широта и долгота для проверки фото), `camera=()` остаётся: фото снимает `<input capture>`, а не `getUserMedia`.
+- **CSP:** `connect-src 'self' https://tiles.openfreemap.org https://api.open-meteo.com` (`frontend/public/_headers`, `frontend/nginx.conf`; Open-Meteo — плашка реальной погоды, `frontend/src/weather/`). Это базовый набор; `Permissions-Policy: geolocation=(self)` (широта и долгота для проверки фото), `camera=()` остаётся: фото снимает `<input capture>`, а не `getUserMedia`.
 
 
 ### 17.1 Адрес API в сборке и CSP (деплой, Рокси, 2026-12-07)

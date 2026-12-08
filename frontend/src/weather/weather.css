@@ -1,0 +1,112 @@
+@layer components {
+  /* "Сейчас в Алматы": real weather above the model (weather/WeatherBanner.tsx) */
+  .weather-banner {
+    display: grid;
+    gap: var(--s-1);
+    padding: var(--s-2) var(--s-3);
+    border: 1px solid var(--line);
+    border-inline-start: 3px solid var(--weather, var(--water-dim));
+    border-radius: var(--r-2);
+    background: var(--bg-2);
+    --weather: var(--water-dim);
+  }
+  .weather-banner.is-rain { --weather: var(--water); }
+  .weather-banner.is-melt { --weather: var(--warn); }
+  .weather-banner.is-frost { --weather: var(--text-2); }
+  .weather-banner__head {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+  }
+  /* a "live" dot: the banner is real time, not the model */
+  .weather-banner__live {
+    inline-size: 8px;
+    block-size: 8px;
+    border-radius: 50%;
+    background: var(--weather);
+    box-shadow: 0 0 0 3px rgb(34 211 255 / .18);
+  }
+  .weather-banner__title {
+    margin: 0;
+    color: var(--text-2);
+    font-size: var(--fs-label);
+    font-weight: var(--fw-semibold);
+    letter-spacing: .04em;
+    text-transform: uppercase;
+  }
+  .weather-banner__temp {
+    margin-inline-start: auto;
+    color: var(--text-1);
+    font-weight: var(--fw-semibold);
+  }
+  .weather-banner__state {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    margin: 0;
+    color: var(--text-1);
+    font-size: var(--fs-body);
+    font-weight: var(--fw-medium);
+  }
+  .weather-banner__state svg {
+    flex: none;
+    color: var(--weather);
+  }
+  .weather-banner__detail,
+  .weather-banner__note,
+  .weather-banner__source {
+    margin: 0;
+    color: var(--text-3);
+    font-size: var(--fs-micro);
+    line-height: 1.4;
+  }
+  .weather-banner__note {
+    color: var(--text-2);
+  }
+  /* what the model runs on in real time */
+  .weather-banner__model {
+    margin: 0;
+    color: var(--weather);
+    font-size: var(--fs-micro);
+    font-weight: var(--fw-medium);
+  }
+  .weather-banner__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-2);
+    margin-block-start: var(--s-1);
+  }
+  .weather-chip {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    inline-size: 100%;
+    min-block-size: var(--h-control);
+    padding: var(--s-1) var(--s-3);
+    border: 1px solid var(--line);
+    border-radius: var(--r-2);
+    background: var(--bg-2);
+    color: var(--text-2);
+    font: inherit;
+    font-size: var(--fs-ui);
+    text-align: start;
+    cursor: pointer;
+  }
+  .weather-chip:hover:not(:disabled) {
+    border-color: var(--line-control);
+    color: var(--text-1);
+  }
+  .weather-chip:focus-visible {
+    outline: none;
+    box-shadow: var(--ring);
+  }
+  .weather-chip:disabled {
+    cursor: default;
+    opacity: .6;
+  }
+  .weather-chip__text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

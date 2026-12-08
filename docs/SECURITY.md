@@ -22,7 +22,8 @@
 **Frontend и инфраструктура**
 - Заголовки nginx: `Content-Security-Policy` (с `frame-ancestors`), `X-Content-Type-Options`, `Referrer-Policy`, `server_tokens off`.
 - Контейнеры не от root: backend — отдельный пользователь, frontend — `nginx-unprivileged`.
-- Единственный внешний хост фронта — `https://tiles.openfreemap.org` (векторные тайлы подложки города, разрешён в CSP `connect-src`). Граф, данные района, шрифты и код — локальные файлы. `VITE_BASEMAP=off` убирает и этот запрос (хост не попадает в бандл).
+- Внешние хосты фронта (CSP `connect-src`): `https://tiles.openfreemap.org` (векторные тайлы подложки города) и `https://api.open-meteo.com` (плашка реальной погоды, см. ниже). Граф, данные района, шрифты и код — локальные файлы. `VITE_BASEMAP=off` убирает запрос тайлов, `VITE_LIVE_DATA=off` — запрос погоды (хосты не попадают в бандл как вызовы).
+- **Реальная погода (Open-Meteo), 2026-12-08.** Браузер сам запрашивает `GET https://api.open-meteo.com/v1/forecast` с координатами центра Алматы (константа, не геолокация пользователя), без ключа, cookies (`credentials: 'omit'`) и Referer (`referrerPolicy: 'no-referrer'`). Раз в 15 минут, только пока вкладка видна, таймаут 10 с. Ответ разбирается по белому списку числовых полей; текст из ответа не показывается. Любая ошибка, не-200 или неверный JSON скрывают плашку — модель работает как раньше. Backend в этом не участвует.
 - CI: токен только на чтение (`contents: read`), без `pull_request_target` и секретов.
 
 ## Этап 2: обязательные требования

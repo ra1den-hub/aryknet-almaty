@@ -11,6 +11,11 @@ const PHOTO_API = `${MOCK_API_URL}/analyze-photo`;
 const PHOTO = '../data/photos/p03.jpg';
 const PILOT = { latitude: 43.2456, longitude: 76.94801 };
 
+// the weather banner of the same build: answered, so no test here reaches the network
+test.beforeEach(async ({ page }) => {
+  await page.route(/^https:\/\/api\.open-meteo\.com\//, (r) => r.fulfill({ status: 200, json: {} }));
+});
+
 const mark = (over: Record<string, unknown> = {}) => ({ lat: 43.2456, lon: 76.948, verdict: 'clean', area: 'pilot', age_s: 20, ...over });
 
 test('marks from GET /signals are drawn with "N мин назад", in ru and kk; nothing else is asked', async ({ page }) => {
