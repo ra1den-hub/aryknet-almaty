@@ -38,6 +38,9 @@ import type { PhotoPinState } from '../photo/PhotoPanel';
 import { photoFrame, snapToAryk } from '../photo/place';
 import { signalMarks, SIGNALS_API_URL } from '../signals/api';
 import { useSignals } from '../signals/useSignals';
+import type { WeatherState } from '../weather/openMeteo';
+import { WeatherBanner, type WeatherMode } from '../weather/WeatherBanner';
+import { useWeather, useWeatherMode } from '../weather/useWeather';
 
 // MapLibre (1.1 MB) is its own chunk: the panels work while it is still on the way (see map/preload.ts).
 const MapView = lazy(() => import('../map/MapView').then((m) => ({ default: m.MapView })));
@@ -86,6 +89,9 @@ export default function MapPage() {
   const shownArea = useRef(area);
   /** Not the first area of the visit: the loader names it and the arrival is announced. */
   const [switched, setSwitched] = useState(false);
+  // real weather (Open-Meteo) lives above the areas: an area switch neither refetches nor resets it
+  const realWeather = useWeather();
+  const [weatherMode, setWeatherMode] = useWeatherMode();
 
   useEffect(() => {
     let cancelled = false;
@@ -132,6 +138,9 @@ export default function MapPage() {
         onOpenArea={openArea}
         handoff={handoff?.area === area ? handoff : null}
         onHandoffDone={consumeHandoff}
+        realWeather={realWeather}
+        weatherMode={weatherMode}
+        onWeatherMode={setWeatherMode}
         announce={switched ? t('area.opened', { title: areaTitle(area, lang) }) : null}
       />
     );
@@ -251,9 +260,13 @@ interface MapScreenProps {
   onHandoffDone: () => void;
   /** "Открыт Алмалинский район", said once the map is drawn after a switch. */
   announce: string | null;
+  /** Real weather in Almaty (null: unknown or failed, the banner is hidden). */
+  realWeather: WeatherState | null;
+  weatherMode: WeatherMode;
+  onWeatherMode: (mode: WeatherMode) => void;
 }
 
-function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, onHandoffDone, announce }: MapScreenProps) {
+function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, onHandoffDone, announce, realWeather, weatherMode, onWeatherMode }: MapScreenProps) {
   const { t, lang } = useI18n();
   const toast = useToast();
   const { graph, params, traits } = dataset;
@@ -650,6 +663,19 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
       hideTitle={mobile}
     />
   );
+  const weatherBanner = (
+    <WeatherBanner
+      weather={realWeather}
+      mode={weatherMode}
+      onMode={onWeatherMode}
+      onShowRain={(value) => {
+        dispatch({ type: 'setRain', value });
+        toast(t('weather.shown', { rain: value }));
+      }}
+      disabled={locked}
+      compact={locked}
+    />
+  );
   const scenarioChips = (
     <ScenarioChips
       scenarios={dataset.scenarios}
@@ -850,6 +876,7 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
             {mobileTab === 'rain' && (
               <div className="stack-20">
                 {switcher}
+                {weatherBanner}
                 {rainPanel}
                 {scenarioChips}
               </div>
@@ -892,8 +919,10 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
       <TopBar mock={dataset.isMock} compact={tablet} photo={topBarPhoto} area={dataset.area} />
       <main className="map-main">
       {/* an area with outlets adds the runoff split: the panel scrolls rather than squeezing the lists away */}
-      <aside className={`panel ${traits.drains ? 'is-scrollable' : ''}`} aria-label={t('panel.aria')}>
+      {/* the weather banner adds height: the panel scrolls rather than pushing the totals out of view */}
+      <aside className={`panel ${traits.drains || realWeather ? 'is-scrollable' : ''}`} aria-label={t('panel.aria')}>
         {switcher}
+        {weatherBanner}
         {rainPanel}
         {scenarioChips}
         <div className="panel__jury">{juryButton}</div>
