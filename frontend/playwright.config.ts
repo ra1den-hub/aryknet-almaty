@@ -6,7 +6,7 @@ import { defineConfig } from '@playwright/test';
  *
  * Four builds of the same app, so that tests never flicker on late map tiles and the photo API is mocked per build:
  * - `local`  (:4173, `VITE_BASEMAP=off`): no external request at all. Every functional / pixel / camera spec runs here.
- * - `api`   (:4175, `VITE_BASEMAP=off` + `VITE_API_URL`): only `photo-api.spec.ts` (areas and the photo); /analyze-photo is mocked in the browser.
+ * - `api`   (:4175, `VITE_BASEMAP=off` + `VITE_API_URL`): only `photo-api.spec.ts` and `chat-api.spec.ts`; /analyze-photo and /chat are mocked in the browser.
  * - `photo`  (:4176, `VITE_BASEMAP=off VITE_API_URL=http://localhost:8799`): the AI path of the photo check, only `photo.spec.ts`
  *   (its "no server" describe runs in `local`, the one with the API in `photo`). The API is mocked per test with page.route.
  * - `basemap` (:4174, default build with OpenFreeMap): only `basemap.spec.ts` and `offline.spec.ts` run here,
@@ -21,7 +21,7 @@ export const PHOTO_PORT = 4176;
 /** The photo build points at this address; no backend runs there, `photo.spec.ts` answers `POST /analyze-photo` with page.route. */
 export const PHOTO_API = 'http://localhost:8799';
 const BASEMAP_SPECS = /(basemap|offline)\.spec\.ts$/;
-const API_SPECS = /photo-api\.spec\.ts$/;
+const API_SPECS = /(photo|chat)-api\.spec\.ts$/;
 const PHOTO_SPEC = /photo\.spec\.ts$/;
 
 /** Output goes to node_modules/.e2e (git-ignored, and `npm run build` cannot wipe it under a running preview). */

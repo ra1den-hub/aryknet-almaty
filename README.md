@@ -6,7 +6,8 @@ ArykNet показывает арычную сеть центра Алматы �
 
 ![Сценарий для жюри: засор 90 % при ливне 35 мм/ч — вода выходит на дорогу и ниже загорается зона подтопления](docs/img/jury-demo.gif)
 
-> Проект конкурса ИИ-проектов для города Алматы. Сейчас готов **этап 1**: карта, гидрологическая модель, рекомендации. Распознавание засоров по фото (YOLO) и ИИ-ассистент (Claude API) — **этап 2**, в интерфейсе и API для них есть честно помеченные заглушки.
+> Проект конкурса ИИ-проектов для города Алматы. **Сайт: https://aryknet-almaty.netlify.app** (API: https://aryknet-api.onrender.com).
+> Готовы карта и гидрологическая модель двух районов (центр и Алмалинский), рекомендации, проверка фото арыка через Claude и ассистент «Спросить ArykNet» (Claude с инструментами над той же моделью).
 
 ## Зачем это Алматы
 
@@ -41,10 +42,11 @@ SRTM 30 м (высоты, OpenTopoData)      ├─► scripts/build_graph.py �
 | Схема арыков | данные OSM + детерминированные правила-допущения | 1 |
 | Потоки и зоны подтопления | графовая гидрологическая модель (математика, **не ИИ**) | 1 |
 | «Почистить / Перестроить» | сравнение прогонов модели (**не ИИ**) | 1 |
-| Оценка засора по фото | YOLO (компьютерное зрение): фото → класс засора → `k_clog` | 2 |
-| Ассистент «Спросить ArykNet» | Claude API с tool use: сам ставит засоры и запускает ту же модель | 2 |
+| Оценка засора по фото | Claude vision: фото → классы засора и `k_clog`, вердикт по правилам сервера ([оценка](docs/photo_eval.md)) | 2 |
+| Приватность фото | YuNet (лица) и Haar-каскад OpenCV (номера) на сервере: размытие до отправки в Claude | 2 |
+| Ассистент «Спросить ArykNet» | Claude с tool use: находит арыки, ставит засор или ливень, запускает ту же модель и объясняет результат; сценарий ответа сразу видно на карте ([оценка](docs/chat_eval.md): 12/12 кейсов, 0 из 79 чисел не из модели) | 2 |
 
-ИИ на этапе 2 не подменяет числа модели: он только переводит фото и вопросы в её входные данные.
+ИИ не подменяет числа модели: он только переводит фото и вопросы в её входные данные, а все цифры в ответах — из прогона модели.
 
 ## Демо за 5 минут
 
@@ -99,6 +101,13 @@ cd backend && uv run python ../scripts/build_graph.py --area pilot
 
 `--area strict` — исходная рамка «пр. Абая — ул. Сатпаева» (один ряд кварталов), `pilot` — расширенный район до ул. Кабанбай батыра, где виден каскад.
 
+## Публикация
+
+- **Сайт** — Netlify (`netlify.toml`: сборка из `frontend/`, `VITE_API_URL` указывает на API). Заголовки и CSP — `frontend/public/_headers`: из внешних адресов разрешены только тайлы подложки и API.
+- **API** — Render, Docker из `backend/Dockerfile`, бесплатный план (после 15 минут простоя первый запрос будит сервер ~1 минуту).
+  Переменные окружения: `ARYKNET_ANTHROPIC_API_KEY` (ключ Claude, задаётся только в панели Render), `ARYKNET_CORS_ORIGINS=https://aryknet-almaty.netlify.app`, `PORT=8000`, `FORWARDED_ALLOW_IPS=*` (реальный IP клиента за прокси Render для лимитов).
+  Лимиты в сутки: фото — `ARYKNET_PHOTO_DAILY_LIMIT` / `ARYKNET_PHOTO_DAILY_PER_IP` (200 / 25), чат — `ARYKNET_CHAT_DAILY_LIMIT` / `ARYKNET_CHAT_DAILY_PER_IP` (300 / 40).
+
 ## Тесты
 
 ```bash
@@ -123,8 +132,8 @@ CI (GitHub Actions) прогоняет pytest, проверку свежести
 
 ```
 frontend/   React + TypeScript + Vite + MapLibre GL; src/engine — TS-движок
-backend/    FastAPI: /health, /graph-state, /simulate; заглушки /analyze-photo и /chat (этап 2)
-            app/graph_engine.py — Python-движок, tests/ — pytest
+backend/    FastAPI: /health, /graph-state, /simulate, /analyze-photo (Claude vision), /chat (Claude tool use)
+            app/graph_engine.py — Python-движок, app/chat_ai.py — ассистент, tests/ — pytest
 scripts/    build_graph.py — OSM + высоты → граф
 data/       areas/pilot/, areas/almaly/ (граф, улицы, сценарии по районам), areas.json, model_params.json, photos/
 docs/       architecture.md, model_card.md, DATA_SOURCES.md, SECURITY.md
@@ -147,10 +156,18 @@ docs/       architecture.md, model_card.md, DATA_SOURCES.md, SECURITY.md
 
 ## Данные и лицензии
 
-- Код — [GNU AGPL-3.0](LICENSE) (этап 2 использует Ultralytics YOLO под AGPL).
+- Код — [GNU AGPL-3.0](LICENSE): кто разворачивает изменённую версию как сервис, обязан открыть её код.
 - Карта — © участники OpenStreetMap, [ODbL](https://www.openstreetmap.org/copyright).
 - Высоты — SRTM 30 м через OpenTopoData.
 
 ## Команда
 
-[имена и роли]
+**ЛарпГабен**
+
+| Участник | Класс |
+|---|---|
+| Серикулы Айсултан | 7 |
+| Садвакасова Адина | 7 |
+| Брянцев Леон | 7 |
+
+При разработке команда использовала ИИ-ассистента Claude (Anthropic) для кода, тестов и документации.

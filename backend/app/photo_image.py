@@ -2,7 +2,8 @@
 
 validate_and_sanitize() accepts JPEG (MPO included: frame 0), PNG or WebP by signature *and* by a successful
 Pillow decode, never by file name or Content-Type. It returns a fresh JPEG: orientation applied, EXIF/GPS/ICC
-and all other metadata dropped, longest side at most MAX_SIDE_PX. Only that copy is ever sent to Claude.
+and all other metadata dropped, longest side at most MAX_SIDE_PX, faces and licence plates blurred
+(privacy.blur_sensitive). Only that copy is ever sent to Claude.
 
 Memory (SEC-01): the image is shrunk before anything works on the full resolution. JPEG is decoded at 1/2..1/8
 scale (draft), PNG/WebP cannot be, so they get a lower pixel cap; RGB conversion and the EXIF rotation run on
@@ -18,6 +19,8 @@ import warnings
 from dataclasses import dataclass
 
 from PIL import Image
+
+from . import privacy
 
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 # ~40 MP covers any phone camera; Pillow raises DecompressionBombError above 2x this, and we turn its
@@ -67,6 +70,8 @@ class SanitizedPhoto:
     width: int
     height: int
     source_format: str
+    faces_blurred: int = 0
+    plates_blurred: int = 0
 
 
 def sniff_format(data: bytes) -> str | None:
@@ -109,11 +114,15 @@ def validate_and_sanitize(data: bytes) -> SanitizedPhoto:
             Image.DecompressionBombWarning) as exc:
         raise UnsupportedImage("cannot decode") from exc
 
+    # Before the first encode: no unblurred copy of a face or a plate is ever written out. Raises
+    # privacy.PrivacyUnavailable (-> 503) rather than letting the photo through unblurred.
+    rgb, report = privacy.blur_sensitive(rgb)
     rgb.info = {}  # drop EXIF, ICC, XMP, comments carried over from the source
     out = io.BytesIO()
     # No exif=, icc_profile= or comment: the new file carries pixels only.
     rgb.save(out, format="JPEG", quality=JPEG_QUALITY, optimize=True)
-    return SanitizedPhoto(jpeg=out.getvalue(), width=rgb.width, height=rgb.height, source_format=fmt)
+    return SanitizedPhoto(jpeg=out.getvalue(), width=rgb.width, height=rgb.height, source_format=fmt,
+                          faces_blurred=report.faces, plates_blurred=report.plates)
 
 
 def _orientation(img: Image.Image) -> int:

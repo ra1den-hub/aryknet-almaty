@@ -4,7 +4,7 @@ import { expectPonded, openMap, settledTotals, watchConsole, zonesCount } from '
 
 const CLOGGED_EDGE = 'a_n008_n014_R';
 
-test('jury path: 10 -> 35 -> clog -> zone -> "Почистить" -> 60 -> photo button and chat stub', async ({ page }) => {
+test('jury path: 10 -> 35 -> clog -> zone -> "Почистить" -> 60 -> photo button and chat panel', async ({ page }) => {
   const watch = watchConsole(page);
   await openMap(page);
 
@@ -64,7 +64,7 @@ test('jury path: 10 -> 35 -> clog -> zone -> "Почистить" -> 60 -> photo
   await expect(page.getByTestId('rec-row-rebuild').first()).toContainText('Перестроить');
   expect(await zonesCount(page)).toBe(3);
 
-  // photo check: a real button that opens the panel (stage 2 stub is gone); the chat is still a stub
+  // photo check: a real button that opens the panel
   const photo = page.getByTestId('photo-open');
   await expect(photo).toBeVisible();
   await expect(photo).toBeEnabled();
@@ -79,16 +79,20 @@ test('jury path: 10 -> 35 -> clog -> zone -> "Почистить" -> 60 -> photo
   await expect(page.getByTestId('photo-panel')).toHaveCount(0);
   await expect(page.locator('input[type=file]')).toHaveCount(0);
 
-  // stage 2 chat stub: visible, marked "скоро", inert on the network
-  const requests: string[] = [];
-  page.on('request', (r) => requests.push(r.url()));
-  const chat = page.getByTestId('stub-chat');
+  // «Спросить ArykNet»: a real button; this build has no server, so the panel says so and sends nothing
+  const chatWrites: string[] = [];
+  page.on('request', (r) => r.method() !== 'GET' && chatWrites.push(r.url()));
+  const chat = page.getByTestId('chat-button');
   await expect(chat).toBeVisible();
-  await expect(chat).toHaveAttribute('aria-disabled', 'true');
-  await expect(chat).toContainText(/скоро/i);
-  await chat.click({ force: true });
-  await expect(page.locator('.toasts')).toContainText('этапе 2');
-  expect(requests, 'the chat stub must not touch the network').toEqual([]);
+  await expect(chat).not.toContainText(/скоро/i);
+  await chat.click();
+  await expect(chat).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByTestId('chat-panel')).toBeVisible();
+  await expect(page.getByTestId('chat-offline')).toBeVisible();
+  await expect(page.getByTestId('chat-input')).toHaveCount(0);
+  await chat.click();
+  await expect(page.getByTestId('chat-panel')).toHaveCount(0);
+  expect(chatWrites, 'without a server the chat must not send anything').toEqual([]);
 
   // opening the photo panel again (no server in this build) sends nothing
   const writes: string[] = [];

@@ -1,28 +1,28 @@
-/** Stage 2 placeholder (DESIGN.md §5.8): looks inactive, never touches the network, explains on click. */
+/** «Спросить ArykNet» entry: the floating button (desktop) or a row in the advice tab (phones). */
 import { MessageCircle } from 'lucide-react';
 import { useI18n } from '../i18n/i18n';
-import { useToast } from './Toasts';
 
-export function SoonBadge() {
-  const { t } = useI18n();
-  return <span className="badge-soon">{t('stub.soon')}</span>;
+export interface ChatButtonProps {
+  variant?: 'fab' | 'row';
+  expanded: boolean;
+  controls: string;
+  onClick: () => void;
 }
 
-export function ChatStub({ variant = 'fab' }: { variant?: 'fab' | 'row' }) {
+export function ChatButton({ variant = 'fab', expanded, controls, onClick }: ChatButtonProps) {
   const { t } = useI18n();
-  const toast = useToast();
   return (
     <button
       type="button"
-      className={variant === 'fab' ? 'btn-stub btn-stub--fab' : 'btn-stub btn-stub--row'}
-      aria-disabled="true"
-      aria-label={`${t('stub.chat')} — ${t('stub.soon')}`}
-      onClick={() => toast(t('stub.chat.toast'))}
-      data-testid="stub-chat"
+      className={variant === 'fab' ? 'btn-chat btn-chat--fab' : 'btn-chat btn-chat--row'}
+      aria-expanded={expanded}
+      aria-controls={controls}
+      onClick={onClick}
+      data-testid="chat-button"
     >
       <MessageCircle size={20} strokeWidth={1.75} aria-hidden="true" />
-      <span>{t('stub.chat')}</span>
-      <SoonBadge />
+      <span>{t('chat.title')}</span>
+      <span className="badge-ai">{t('chat.badge')}</span>
     </button>
   );
 }

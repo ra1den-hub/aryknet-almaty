@@ -22,21 +22,33 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from . import chat_ai, photo_ai
 from . import graph_engine as ge
-from . import photo_ai
 from .multipart_mem import FieldSpec, FormError, FormTooLarge, read_form
-from .paths import GRAPH_NAME, PARAMS_FILE, SCENARIOS_NAME, area_file, area_ids, default_area, is_built
+from .paths import (
+    GRAPH_NAME,
+    PARAMS_FILE,
+    SCENARIOS_NAME,
+    area_file,
+    area_ids,
+    areas_registry,
+    default_area,
+    is_built,
+)
 from .photo import build_response
 from .photo_image import MAX_PHOTO_BYTES, UnsupportedImage, validate_and_sanitize
-from .photo_limits import PhotoLimiter
+from .privacy import PrivacyUnavailable
+from .photo_limits import PhotoLimiter, _count_from_env
 from .photo_rules import ArykIndex, locate_in_areas
 from .schemas import (
+    CHAT_MAX_CHARS,
+    ChatRequest,
+    ChatResponse,
     GraphStateResponse,
     HealthResponse,
     PhotoAnalysisResponse,
     SimulateRequest,
     SimulateResponse,
-    StageTwoStub,
 )
 
 # The site runs on the Vite dev server (5173); vite preview (4173) is used by the e2e tests. A deployment sets
@@ -211,7 +223,7 @@ app = FastAPI(
     lifespan=lifespan,
     title="ArykNet Almaty API",
     version=ge.MODEL_VERSION,
-    description="Stateless steady-state model of the aryk network. /analyze-photo uses Claude only to recognise a photo; /chat is a stage 2 stub.",
+    description="Stateless steady-state model of the aryk network. /analyze-photo uses Claude only to recognise a photo; /chat is Claude with tools over the same model.",
     docs_url="/docs" if DOCS else None,
     redoc_url="/redoc" if DOCS else None,
     openapi_url="/openapi.json" if DOCS else None,
@@ -443,6 +455,9 @@ async def analyze_photo(
             sanitized = await run_in_threadpool(validate_and_sanitize, raw)
         except UnsupportedImage:
             return _detail(415, "unsupported_image")
+        except PrivacyUnavailable:
+            _photo_log.error("photo refused: face/plate detector unavailable")
+            return _detail(503, "photo_privacy_unavailable")
         finally:
             del raw
         if not photo_limiter.take_daily(ip):
@@ -455,13 +470,100 @@ async def analyze_photo(
         photo_limiter.leave()
 
     location = state().locate(*coords) if coords else None
-    return build_response(ai, location)
+    return build_response(ai, location, faces_blurred=sanitized.faces_blurred,
+                          plates_blurred=sanitized.plates_blurred)
 
 
-# Stage 2 stub: it never reads the request body and stores nothing.
-@app.post("/chat", status_code=501, response_model=StageTwoStub)
-def chat() -> JSONResponse:
-    # TODO stage 2: Claude API with tool use (set_clog, run_simulation, get_flood_zones) executed by
-    # graph_engine. The key comes only from the environment via photo_ai.api_key() (ANTHROPIC_API_KEY, else
-    # ARYKNET_ANTHROPIC_API_KEY), never from code.
-    return JSONResponse(status_code=501, content={"detail": "TODO этап 2: Claude tool use", "stage": 2})
+# ------------------------------------------------------------------ POST /chat (stage 2)
+
+CHAT_DEFAULT_DAILY_LIMIT = 300
+CHAT_DEFAULT_DAILY_PER_IP = 40
+# Its own budget, separate from the photo one: ARYKNET_CHAT_DAILY_LIMIT / ARYKNET_CHAT_DAILY_PER_IP (0 = off).
+chat_limiter = PhotoLimiter(
+    daily_limit=_count_from_env("ARYKNET_CHAT_DAILY_LIMIT", os.environ.get("ARYKNET_CHAT_DAILY_LIMIT"),
+                                CHAT_DEFAULT_DAILY_LIMIT),
+    daily_per_ip=_count_from_env("ARYKNET_CHAT_DAILY_PER_IP", os.environ.get("ARYKNET_CHAT_DAILY_PER_IP"),
+                                 CHAT_DEFAULT_DAILY_PER_IP),
+)
+
+
+def get_chat_assistant() -> chat_ai.ChatAssistant | None:
+    """Claude assistant, or None without a key. Tests override this dependency with a fake."""
+    return chat_ai.default_assistant()
+
+
+def _area_view(area_id: str, lang: str) -> chat_ai.AreaView:
+    st = state()
+    area = st.area(area_id)
+    meta = areas_registry()["areas"].get(area_id, {})
+    title = (meta.get("title_short_kk") or meta.get("title_kk")) if lang == "kk" else None
+    title = title or meta.get("title_short_ru") or meta.get("title_ru") or area_id
+    return chat_ai.AreaView(id=area_id, title=title, graph=area.graph, params=st.params,
+                            graph_json=area.graph_json)
+
+
+@app.post(
+    "/chat",
+    response_model=ChatResponse,
+    responses={
+        403: {"description": "Origin header present but not allowed"},
+        422: {"description": "invalid dialogue or scenario"},
+        429: {"description": "rate_limited | busy | daily_limit_reached, with Retry-After"},
+        502: {"description": "chat_ai_upstream_error | chat_ai_refused | chat_ai_bad_output"},
+        503: {"description": "chat_ai_unavailable: no Claude key on the server"},
+    },
+)
+async def chat(
+    body: ChatRequest,
+    request: Request,
+    assistant: chat_ai.ChatAssistant | None = Depends(get_chat_assistant),
+):
+    """«Спросить ArykNet»: Claude answers about the map, changing the scenario only through tools that run the
+    same graph model as /simulate. Stateless: the client sends the dialogue and its scenario, the answer
+    carries the scenario to show. Nothing from the dialogue is stored or logged."""
+    origin = request.headers.get("origin")
+    if origin is not None and origin not in CORS_ORIGINS:
+        return _detail(403, "origin_not_allowed")
+    st = state()
+    if body.area is not None and body.area not in st.areas:
+        return _unknown_area(["body", "area"], body.area)
+    if body.messages[-1].role != "user":
+        return _validation_error(["body", "messages", len(body.messages) - 1, "role"],
+                                 "the last message must be from the user", body.messages[-1].role)
+    for i, m in enumerate(body.messages):
+        if m.role == "user" and len(m.content) > CHAT_MAX_CHARS:
+            return _validation_error(["body", "messages", i, "content"],
+                                     f"at most {CHAT_MAX_CHARS} characters", None)
+    area_id = body.area or st.default
+    graph = st.area(area_id).graph
+    for eid in body.scenario.clog:
+        if eid not in graph.aryks:
+            return _validation_error(["body", "scenario", "clog", eid], "unknown edge id", eid)
+    if assistant is None:
+        return _detail(503, "chat_ai_unavailable")
+    ip = request.client.host if request.client else "unknown"
+    wait = chat_limiter.hit_ip(ip)
+    if wait:
+        return _detail(429, "rate_limited", wait)
+    if not chat_limiter.enter():
+        return _detail(429, "busy", 5)
+    try:
+        if not chat_limiter.take_daily(ip):
+            return _detail(429, "daily_limit_reached", chat_limiter.seconds_to_utc_midnight())
+        scenario = chat_ai.Scenario(body.scenario.rain_mm_h, body.scenario.duration_min, dict(body.scenario.clog))
+        try:
+            result = await assistant.answer(_area_view(area_id, body.lang),
+                                            [m.model_dump() for m in body.messages], scenario, body.lang)
+        except chat_ai.ChatError as exc:
+            return _detail(502, exc.code)
+    finally:
+        chat_limiter.leave()
+    return {
+        "reply": result.reply,
+        "scenario": result.scenario,
+        "scenario_changed": result.scenario != scenario.as_dict(),
+        "area": area_id,
+        "tools_used": result.tools_used,
+        "model": result.model,
+        "source": "ai",
+    }

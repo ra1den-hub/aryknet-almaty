@@ -14,7 +14,7 @@ test('kk: switch language, strings and street names change, choice persists, no 
   await expect(page.getByRole('heading', { name: 'Нөсер' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Қорытынды' })).toBeVisible();
   await expect(page.getByText('Мұндай нөсерде су басу жоқ')).toBeVisible();
-  await expect(page.getByTestId('stub-chat')).toContainText('жақында');
+  await expect(page.getByTestId('chat-button')).toContainText('ArykNet-тен сұрау');
   await expect(page.getByTestId('disclaimer')).toContainText('Модель жеңілдетілген');
   await expect(page.getByTestId('legend')).toContainText('Шартты белгілер');
 

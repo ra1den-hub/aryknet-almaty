@@ -61,6 +61,7 @@ const ok = {
   confidence: 'medium',
   explanation: 'Лоток забит листвой и пакетами примерно на две трети.',
   location: { area: 'pilot', in_area: true, in_pilot: true, edge_id: EDGE, street: 'Назарбаева', distance_m: 12.3 },
+  privacy: { faces_blurred: 1, plates_blurred: 0 },
   model: 'claude-opus-5-5',
   source: 'ai',
 };
@@ -113,6 +114,9 @@ describe('parseAnalysis', () => {
     expect(notAryk?.verdicts).toEqual([]);
     expect(parseAnalysis({ ...ok, verdict: 'repair', classes: ['culvert_inlet'], culvert_narrowed: true })?.culvert_narrowed).toBe(true);
     expect(parseAnalysis(ok)?.culvert_narrowed).toBe(false);
+    expect(parseAnalysis(ok)?.privacy).toEqual({ faces: 1, plates: 0 });
+    expect(parseAnalysis({ ...ok, privacy: undefined })?.privacy).toBeNull();
+    expect(parseAnalysis({ ...ok, privacy: { faces_blurred: -1, plates_blurred: 0 } })?.privacy).toBeNull();
     expect(parseAnalysis({ ...ok, location: null })?.location).toBeNull();
   });
 });
@@ -366,6 +370,6 @@ describe('photo texts', () => {
 
   it('the consent is about sending only; the privacy line is separate', () => {
     expect(ru['photo.consent']).not.toMatch(/лица|номера/);
-    expect(ru['photo.privacy']).toBe('Не снимайте лица и номера машин');
+    expect(ru['photo.privacy']).toMatch(/размываются на сервере до отправки ИИ/);
   });
 });

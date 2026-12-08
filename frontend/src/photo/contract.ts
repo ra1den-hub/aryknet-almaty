@@ -36,7 +36,14 @@ export interface PhotoAnalysis {
   confidence: Confidence;
   explanation: string;
   location: PhotoLocation | null;
+  /** Faces and licence plates the server blurred before the photo went to the AI; null if not reported. */
+  privacy: PhotoPrivacy | null;
   model: string;
+}
+
+export interface PhotoPrivacy {
+  faces: number;
+  plates: number;
 }
 
 /** The contract caps the explanation at 240 characters; the UI holds to it whatever arrives. */
@@ -49,6 +56,15 @@ const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ?
 
 function unique<T>(items: readonly T[]): T[] {
   return [...new Set(items)];
+}
+
+const count = (v: unknown): number | null => (finite(v) && v >= 0 ? Math.floor(v) : null);
+
+function parsePrivacy(raw: unknown): PhotoPrivacy | null {
+  if (!isObject(raw)) return null;
+  const faces = count(raw.faces_blurred);
+  const plates = count(raw.plates_blurred);
+  return faces === null || plates === null ? null : { faces, plates };
 }
 
 function parseLocation(raw: unknown): PhotoLocation | null {
@@ -82,6 +98,7 @@ export function parseAnalysis(raw: unknown): PhotoAnalysis | null {
     confidence: oneOf(CONFIDENCES, raw.confidence) ? raw.confidence : 'low',
     explanation: explanation.length > EXPLANATION_MAX ? `${explanation.slice(0, EXPLANATION_MAX - 1)}…` : explanation,
     location: parseLocation(raw.location),
+    privacy: parsePrivacy(raw.privacy),
     model: text(raw.model) ?? '',
   };
 }

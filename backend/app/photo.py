@@ -17,7 +17,8 @@ def clip_explanation(text: str) -> str:
     return text if len(text) <= EXPLANATION_MAX_CHARS else text[: EXPLANATION_MAX_CHARS - 1].rstrip() + "…"
 
 
-def build_response(ai: AiResult, location: dict[str, Any] | None) -> dict[str, Any]:
+def build_response(ai: AiResult, location: dict[str, Any] | None, *, faces_blurred: int = 0,
+                   plates_blurred: int = 0) -> dict[str, Any]:
     out = ai.output
     is_aryk = out.is_aryk
     classes = ordered_classes(out.classes) if is_aryk else []
@@ -34,6 +35,7 @@ def build_response(ai: AiResult, location: dict[str, Any] | None) -> dict[str, A
         "confidence": out.confidence,
         "explanation": clip_explanation(out.explanation),
         "location": location,
+        "privacy": {"faces_blurred": faces_blurred, "plates_blurred": plates_blurred},
         "model": ai.model,
         "source": "ai",
     }

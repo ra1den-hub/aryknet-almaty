@@ -70,7 +70,7 @@ test('offline: hard network loss after load (context offline) does not break int
   expect(watch.errors).toEqual([]);
 });
 
-test('chat stub and photo panel: no external request, no file input while the panel is closed, nothing sent without a server', async ({ page, baseURL }) => {
+test('chat and photo panels: no external request, no file input while the panel is closed, nothing sent without a server', async ({ page, baseURL }) => {
   const origin = new URL(baseURL!).origin;
   await openMap(page);
   await settledBasemap(page);
@@ -92,10 +92,11 @@ test('chat stub and photo panel: no external request, no file input while the pa
   await page.getByTestId('photo-close').click();
   await expect(page.getByTestId('photo-panel')).toHaveCount(0);
   expect(await page.locator('input[type=file]').count()).toBe(0);
-  await page.getByTestId('stub-chat').click({ force: true });
-  await expect(page.locator('.toasts')).toContainText('ArykNet');
+  await page.getByTestId('chat-button').click();
+  await expect(page.getByTestId('chat-offline')).toBeVisible();
   await page.keyboard.press('Enter');
   expect(await page.locator('textarea').count()).toBe(0);
+  await page.getByTestId('chat-button').click();
   await page.waitForLoadState('networkidle');
   expect(requests).toEqual([]);
 
