@@ -13,7 +13,7 @@ import {
 import type { FeatureCollection, LineString, Point } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './setupMaplibre';
-import { Camera, Construction, Droplets, Leaf, Minus, OctagonX, Plus, BrushCleaning } from 'lucide-react';
+import { Camera, Construction, Droplets, Leaf, Minus, OctagonX, Plus, BrushCleaning, Users } from 'lucide-react';
 import { AREA_IDS, areaHref } from '../data/areas';
 import { loadOutline } from '../data/dataset';
 import type { AreaOutline, Dataset } from '../data/types';
@@ -23,6 +23,7 @@ import { fmtM3s, fmtNum, fmtPct, withUnit } from '../lib/format';
 import { growBBox, midpoint } from '../lib/geo';
 import { arykStreet, nodeLabel, outletLabel, riverNamesKk } from '../lib/labels';
 import { isPlainClick } from '../lib/router';
+import type { SignalMark } from '../signals/api';
 import type { Selection } from '../state/simState';
 import { isBasemapError, watchBasemap, type BasemapState } from './basemap';
 import { BASEMAP_ENABLED } from './cityBasemap';
@@ -158,11 +159,15 @@ interface MapViewProps {
   onPickPoint?: ((at: LonLat) => void) | null;
   /** Marker of the checked photo. */
   photoPin?: PhotoPin | null;
+  /** Live resident marks (GET /signals), one per ~50 m cell. */
+  signals?: readonly SignalMark[];
   /** Title of another area (the neighbour's label on the map). */
   areaTitle: (area: string) => string;
   /** The neighbour's label was clicked: open that area. */
   onOpenArea: (area: string) => void;
 }
+
+const NO_SIGNALS: readonly SignalMark[] = [];
 
 export interface PhotoPin {
   at: LonLat;
@@ -223,6 +228,7 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
     compactAttribution,
     onPickPoint = null,
     photoPin = null,
+    signals = NO_SIGNALS,
     areaTitle,
     onOpenArea,
   } = props;
@@ -799,6 +805,23 @@ export const MapView = forwardRef<MapHandle, MapViewProps>(function MapView(prop
                     </span>
                   )}
                 </button>
+              </HtmlMarker>
+            );
+          })}
+          {signals.map((m) => {
+            const ago = m.minutes < 1 ? t('signals.ago.now') : t('signals.ago.min', { n: m.minutes });
+            const label = t('signals.marker', { verdict: t(`photo.verdict.${m.verdict}` as MessageKey), ago });
+            return (
+              <HtmlMarker key={`signal-${m.key}`} map={map} lngLat={m.at}>
+                <div className={`marker-signal is-${m.verdict}`} role="img" aria-label={m.more > 0 ? `${label}, ${t('signals.more', { n: m.more })}` : label} data-testid="signal-marker" data-verdict={m.verdict}>
+                  <span className="marker-signal__dot" aria-hidden="true">
+                    <Users size={10} strokeWidth={2.25} />
+                  </span>
+                  <span className="marker-signal__ago num" aria-hidden="true">
+                    {ago}
+                    {m.more > 0 && <span className="marker-signal__more"> +{m.more}</span>}
+                  </span>
+                </div>
               </HtmlMarker>
             );
           })}

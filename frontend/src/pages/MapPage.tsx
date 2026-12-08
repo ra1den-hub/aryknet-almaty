@@ -36,6 +36,8 @@ import { useToast } from '../components/Toasts';
 import { arykStreet } from '../lib/labels';
 import type { PhotoPinState } from '../photo/PhotoPanel';
 import { photoFrame, snapToAryk } from '../photo/place';
+import { signalMarks, SIGNALS_API_URL } from '../signals/api';
+import { useSignals } from '../signals/useSignals';
 
 // MapLibre (1.1 MB) is its own chunk: the panels work while it is still on the way (see map/preload.ts).
 const MapView = lazy(() => import('../map/MapView').then((m) => ({ default: m.MapView })));
@@ -308,6 +310,9 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
     [photoOpen, photoPoint, photoPinState],
   );
   const juryPaddingRef = useRef<PaddingOptions>({ top: 0, bottom: 0, left: 0, right: 0 });
+  // live resident marks: polled while the page is open (none without a backend)
+  const live = useSignals(SIGNALS_API_URL);
+  const liveMarks = useMemo(() => signalMarks(live.signals, live.receivedAt, live.now), [live.signals, live.receivedAt, live.now]);
 
   const jury = useJuryScenario(dataset, dispatch, mapRef, {
     setTab: (next) => {
@@ -726,6 +731,8 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
         compactAttribution={mobile || rightOpen || narrowDesktop}
         onPickPoint={picking ? onPickPoint : null}
         photoPin={photoPin}
+        // the jury story is told on its own: residents' marks would crowd it
+        signals={jury.running ? undefined : liveMarks}
         areaTitle={titleOf}
         onOpenArea={onOpenArea}
       />
@@ -755,6 +762,7 @@ function MapScreen({ dataset, weather, onWeather, onClogs, onOpenArea, handoff, 
           onShowOnMap={showPhotoOnMap}
           floodZones={pending ? null : result.zones.length}
           onClose={closePhoto}
+          onShared={live.refresh}
         />
       </Suspense>
     </div>

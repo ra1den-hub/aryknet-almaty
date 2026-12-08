@@ -38,4 +38,5 @@ def build_response(ai: AiResult, location: dict[str, Any] | None, *, faces_blurr
         "privacy": {"faces_blurred": faces_blurred, "plates_blurred": plates_blurred},
         "model": ai.model,
         "source": "ai",
+        "shared": False,
     }

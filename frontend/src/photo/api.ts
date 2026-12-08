@@ -120,6 +120,8 @@ export interface AnalyzeRequest {
   at: LonLat | null;
   /** Interface language: the AI writes its explanation in it (the backend's default is ru). */
   lang?: Lang;
+  /** "Показать мою метку другим (без фото)": the server keeps a ~50 m mark for 10 min (needs `at`). */
+  share?: boolean;
   signal?: AbortSignal;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
@@ -128,7 +130,7 @@ export interface AnalyzeRequest {
 /** 5 decimals ≈ 1 m: enough to attach a point to an aryk within 40 m, no finer (data minimisation). */
 export const COORD_SEND_DIGITS = 5;
 
-export function photoForm(photo: Blob, at: LonLat | null, lang: Lang = 'ru'): FormData {
+export function photoForm(photo: Blob, at: LonLat | null, lang: Lang = 'ru', share = false): FormData {
   const form = new FormData();
   // never the user's file name (it often holds the shot's date and time)
   form.append('photo', photo, uploadName(photo.type));
@@ -137,11 +139,13 @@ export function photoForm(photo: Blob, at: LonLat | null, lang: Lang = 'ru'): Fo
     form.append('lon', at[0].toFixed(COORD_SEND_DIGITS));
   }
   form.append('lang', lang);
+  // a mark without a point means nothing: the field is sent only with one
+  if (share && at) form.append('share', 'true');
   form.append('consent', 'true');
   return form;
 }
 
-export async function analyzePhoto({ apiUrl, photo, at, lang = 'ru', signal, timeoutMs = ANALYZE_TIMEOUT_MS, fetchImpl = fetch }: AnalyzeRequest): Promise<AnalyzeOutcome> {
+export async function analyzePhoto({ apiUrl, photo, at, lang = 'ru', share = false, signal, timeoutMs = ANALYZE_TIMEOUT_MS, fetchImpl = fetch }: AnalyzeRequest): Promise<AnalyzeOutcome> {
   if (signal?.aborted) return { ok: false, error: 'aborted' };
   const controller = new AbortController();
   let timedOut = false;
@@ -154,7 +158,7 @@ export async function analyzePhoto({ apiUrl, photo, at, lang = 'ru', signal, tim
   try {
     const response = await fetchImpl(`${apiUrl}/analyze-photo`, {
       method: 'POST',
-      body: photoForm(photo, at, lang),
+      body: photoForm(photo, at, lang, share),
       signal: controller.signal,
       credentials: 'omit',
       mode: 'cors',

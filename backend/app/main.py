@@ -40,6 +40,7 @@ from .photo_image import MAX_PHOTO_BYTES, UnsupportedImage, validate_and_sanitiz
 from .privacy import PrivacyUnavailable
 from .photo_limits import PhotoLimiter, _count_from_env
 from .photo_rules import ArykIndex, locate_in_areas
+from .signals import MAX_SIGNALS, SIGNAL_TTL_S, SignalStore
 from .schemas import (
     CHAT_MAX_CHARS,
     ChatRequest,
@@ -47,6 +48,7 @@ from .schemas import (
     GraphStateResponse,
     HealthResponse,
     PhotoAnalysisResponse,
+    SignalsResponse,
     SimulateRequest,
     SimulateResponse,
 )
@@ -106,6 +108,7 @@ PHOTO_FIELDS = {
     "lon": FieldSpec(32),
     "consent": FieldSpec(16),
     "lang": FieldSpec(32),
+    "share": FieldSpec(16),
 }
 # A 422 echoes at most this much of the request back (SEC-02: no reflection of large inputs).
 MAX_ERRORS = 10
@@ -337,6 +340,8 @@ def simulate(body: SimulateRequest):
 
 # Reads ARYKNET_PHOTO_DAILY_LIMIT and ARYKNET_PHOTO_DAILY_PER_IP at import: a bad value fails the start.
 photo_limiter = PhotoLimiter()
+# Live resident marks (GET /signals): filled by /analyze-photo only with share="true" and a point.
+signal_store = SignalStore()
 
 
 def get_photo_analyzer() -> photo_ai.PhotoAnalyzer | None:
@@ -445,6 +450,13 @@ async def analyze_photo(
         if value not in photo_ai.LANGS:
             return _validation_error(["body", "lang"], 'lang must be "ru" or "kk"', _clip_echo(bytes(lang_part.data)))
         lang = value  # type: ignore[assignment]  # narrowed by the check above
+    share_part = form.get("share")
+    share = False
+    if share_part is not None:
+        value = bytes(share_part.data)
+        if value not in (b"true", b"false"):
+            return _validation_error(["body", "share"], 'share must be "true" or "false"', _clip_echo(value))
+        share = value == b"true"
 
     if not photo_limiter.enter():
         return _detail(429, "busy", 5)
@@ -470,8 +482,41 @@ async def analyze_photo(
         photo_limiter.leave()
 
     location = state().locate(*coords) if coords else None
-    return build_response(ai, location, faces_blurred=sanitized.faces_blurred,
-                          plates_blurred=sanitized.plates_blurred)
+    response = build_response(ai, location, faces_blurred=sanitized.faces_blurred,
+                              plates_blurred=sanitized.plates_blurred)
+    # Only with the user's tick and a point; the photo and the exact point are not kept (signals.py).
+    if share and coords and location is not None:
+        response["shared"] = signal_store.add(coords[0], coords[1], response["verdict"],
+                                              location.get("area") if location.get("in_area") else None, ip)
+    return response
+
+
+# ------------------------------------------------------------------ GET /signals (live resident marks)
+
+# Reading is cheap, but the page polls it: 12 a minute per client covers several open tabs at 30-60 s.
+SIGNALS_PER_MINUTE = 12
+signals_limiter = PhotoLimiter(per_minute=SIGNALS_PER_MINUTE, daily_limit=0, daily_per_ip=0)
+
+
+@app.get(
+    "/signals",
+    response_model=SignalsResponse,
+    responses={
+        403: {"description": "Origin header present but not allowed"},
+        429: {"description": "rate_limited, with Retry-After"},
+    },
+)
+def signals(request: Request):
+    """Marks residents chose to share after a photo check: a ~50 m cell, the verdict, the area and the age.
+    Never the photo, the exact point or who sent it. A mark lives 10 minutes; at most 200."""
+    origin = request.headers.get("origin")
+    if origin is not None and origin not in CORS_ORIGINS:
+        return _detail(403, "origin_not_allowed")
+    ip = request.client.host if request.client else "unknown"
+    wait = signals_limiter.hit_ip(ip)
+    if wait:
+        return _detail(429, "rate_limited", wait)
+    return {"signals": signal_store.live()[:MAX_SIGNALS], "ttl_s": int(SIGNAL_TTL_S)}
 
 
 # ------------------------------------------------------------------ POST /chat (stage 2)

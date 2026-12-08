@@ -8,6 +8,8 @@ interface ImportMetaEnv {
    * unset in a production build: the photo panel offers only the manual estimate, no requests.
    */
   readonly VITE_API_URL?: string;
+  /** `off`: no live data (resident marks, real weather), for e2e builds that must make no extra requests. */
+  readonly VITE_LIVE_DATA?: 'off';
 }
 
 interface ImportMeta {
