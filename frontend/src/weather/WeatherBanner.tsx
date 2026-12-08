@@ -8,7 +8,7 @@
 import { CloudRain, Snowflake, Sun, Droplets, SlidersHorizontal, Radio } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n/i18n';
 import { fmtNum } from '../lib/format';
-import { modelRain, type WeatherState } from './openMeteo';
+import { modelRain, realTimeRain, type WeatherState } from './openMeteo';
 import './weather.css';
 
 export type WeatherMode = 'live' | 'sim';
@@ -73,6 +73,9 @@ export function WeatherBanner({ weather, mode, onMode, onShowRain, disabled = fa
         {detailOf(weather, t)} · <span title={t('weather.source')}>{t('weather.sourceShort')}</span>
       </p>
       {weather.kind === 'melt' && <p className="weather-banner__note">{t('weather.melt.note')}</p>}
+      <p className="weather-banner__model num" data-testid="weather-live-model">
+        {t('weather.liveModel', { rain: realTimeRain(weather) })}
+      </p>
       <div className="weather-banner__actions">
         {weather.kind === 'rain' && (
           <button

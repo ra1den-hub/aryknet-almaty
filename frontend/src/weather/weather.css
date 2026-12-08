@@ -63,6 +63,13 @@
   .weather-banner__note {
     color: var(--text-2);
   }
+  /* what the model runs on in real time */
+  .weather-banner__model {
+    margin: 0;
+    color: var(--weather);
+    font-size: var(--fs-micro);
+    font-weight: var(--fw-medium);
+  }
   .weather-banner__actions {
     display: flex;
     flex-wrap: wrap;

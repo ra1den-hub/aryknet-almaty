@@ -141,3 +141,19 @@ export async function fetchWeather({ signal, fetchImpl = fetch }: { signal?: Abo
     signal?.removeEventListener('abort', forward);
   }
 }
+
+/**
+ * Real time: the rain the model takes *now* (whole mm/h, 0 allowed). Rain falling now as it is; snowmelt as
+ * the middle of its estimate; a forecast, frost or dry weather give 0 (the forecast goes to the model only
+ * through "На модели").
+ */
+export function realTimeRain(state: WeatherState): number {
+  switch (state.kind) {
+    case 'rain':
+      return Math.min(80, Math.round(state.w.rainNowMmH));
+    case 'melt':
+      return Math.min(80, Math.round((state.mmH[0] + state.mmH[1]) / 2));
+    default:
+      return 0;
+  }
+}

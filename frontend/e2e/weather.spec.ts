@@ -32,14 +32,20 @@ test('frost: the banner says so, "Открыть симулятор" folds it to
   await expect(page.getByTestId('weather-state')).toHaveText('Мороз: дождевого стока нет');
   await expect(banner).toContainText('снежный покров 8 см');
   await expect(page.getByTestId('weather-show')).toHaveCount(0);
+  // real time: frost, no rain — the model runs on 0 mm/h instead of the default 35
+  await expect(page.getByTestId('rain-slider')).toHaveValue('0');
+  await expect(page.getByTestId('weather-live-model')).toContainText('0 мм/ч');
 
   await page.getByTestId('weather-to-sim').click();
   await expect(banner).toHaveCount(0);
   await expect(page.getByTestId('weather-chip')).toContainText('Реальная погода');
+  // the simulator keeps the rain until the user changes it
+  await page.getByTestId('rain-slider').fill('60');
   await page.reload();
   await expect(page.getByTestId('weather-chip')).toBeVisible();
   await page.getByTestId('weather-chip').click();
   await expect(page.getByTestId('weather-banner')).toBeVisible();
+  await expect(page.getByTestId('rain-slider')).toHaveValue('0');
   expect(watch.errors).toEqual([]);
 });
 
@@ -51,7 +57,8 @@ test('rain expected: "Показать на модели" puts it into the simul
   await expect(page.getByTestId('weather-banner')).toHaveAttribute('data-kind', 'rain');
   await expect(page.getByTestId('weather-state')).toHaveText('Ожидается дождь до 6,4 мм/ч');
   await expect(page.getByTestId('weather-banner')).toContainText('сильнее всего около 18:00');
-  await expect(page.getByTestId('rain-slider')).toHaveValue('35');
+  // real time: it is not raining yet
+  await expect(page.getByTestId('rain-slider')).toHaveValue('0');
   await page.getByTestId('weather-show').click();
   await expect(page.getByTestId('rain-slider')).toHaveValue('6');
   await expect(page.getByTestId('weather-chip')).toBeVisible();
@@ -65,6 +72,18 @@ test('snowmelt is an estimate in mm/h; kk texts', async ({ page }) => {
   await page.getByTestId('lang-kk').click();
   await expect(page.getByTestId('weather-state')).toHaveText('Қар еруі ≈ 0,5–0,8 мм/сағ (бағалау)');
   await expect(page.getByTestId('weather-to-sim')).toHaveText('Симуляторға');
+});
+
+test('raining now: real time runs the model on it; moving the slider leaves for the simulator', async ({ page }) => {
+  await answer(page, meteo({ t: 12, rainNow: 1.5 })); // 1.5 mm in 15 min = 6 mm/h
+  await openMap(page);
+  await expect(page.getByTestId('weather-state')).toHaveText('Идёт дождь 6,0 мм/ч');
+  await expect(page.getByTestId('rain-slider')).toHaveValue('6');
+  await page.getByTestId('rain-slider').fill('40');
+  await expect(page.getByTestId('weather-chip')).toBeVisible();
+  await expect(page.getByTestId('rain-slider')).toHaveValue('40');
+  await page.getByTestId('weather-chip').click();
+  await expect(page.getByTestId('rain-slider')).toHaveValue('6');
 });
 
 test('dry', async ({ page }) => {

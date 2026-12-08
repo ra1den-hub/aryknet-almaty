@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import ru from '../i18n/ru.json';
 import kk from '../i18n/kk.json';
-import { classifyWeather, fetchWeather, meltEstimate, modelRain, parseOpenMeteo, weatherUrl, type WeatherNow } from './openMeteo';
+import { classifyWeather, fetchWeather, meltEstimate, modelRain, parseOpenMeteo, realTimeRain, weatherUrl, type WeatherNow } from './openMeteo';
 
 const hours = (n: number, from = 14) => Array.from({ length: n }, (_, i) => `2026-12-08T${String((from + i) % 24).padStart(2, '0')}:00`);
 const zeros = (n = 24) => Array.from({ length: n }, () => 0);
@@ -87,6 +87,17 @@ describe('meltEstimate and modelRain', () => {
     expect(modelRain(0.3)).toBe(1);
     expect(modelRain(6.6)).toBe(7);
     expect(modelRain(120)).toBe(80);
+  });
+});
+
+describe('realTimeRain', () => {
+  it('rain falling now as it is, snowmelt as the middle of the estimate, forecast / frost / dry as 0', () => {
+    expect(realTimeRain(classifyWeather({ ...base, rainNowMmH: 2.4, rainPeak: { mmH: 9, at: '18:00' } }))).toBe(2);
+    expect(realTimeRain(classifyWeather({ ...base, rainPeak: { mmH: 9, at: '18:00' } }))).toBe(0);
+    expect(realTimeRain(classifyWeather({ ...base, tempC: 12, snowDepthM: 0.2 }))).toBe(2); // 1.5–2.5 mm/h
+    expect(realTimeRain(classifyWeather({ ...base, tempC: -4 }))).toBe(0);
+    expect(realTimeRain(classifyWeather({ ...base, tempC: 18 }))).toBe(0);
+    expect(realTimeRain(classifyWeather({ ...base, rainNowMmH: 500 }))).toBe(80);
   });
 });
 
