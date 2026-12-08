@@ -168,6 +168,24 @@ class PhotoAnalysisResponse(BaseModel):
     privacy: PhotoPrivacy
     model: str = Field(description="model that answered (a server-side fallback model if Opus declined)")
     source: Literal["ai"]
+    shared: bool = Field(default=False, description="share=\"true\" was sent with a point and an aryk verdict: "
+                         "a coarse mark (no photo) is on GET /signals for 10 minutes")
+
+
+# ------------------------------------------------------------------ GET /signals
+
+
+class LiveSignal(BaseModel):
+    lat: float = Field(description="latitude snapped to a ~50 m grid")
+    lon: float = Field(description="longitude snapped to a ~50 m grid")
+    verdict: Literal["clean", "flooded", "repair", "ok"]
+    area: str | None = Field(description="built area the point is in, null outside them")
+    age_s: int = Field(ge=0, description="seconds since the check")
+
+
+class SignalsResponse(BaseModel):
+    signals: list[LiveSignal] = Field(description="newest first, at most 200")
+    ttl_s: int = Field(description="a mark disappears this many seconds after the check")
 
 
 # ------------------------------------------------------------------ POST /chat (stage 2)

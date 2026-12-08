@@ -6,7 +6,7 @@
  * geolocation result), the simulation state and the camera.
  */
 import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
-import { Camera, EyeOff, ImagePlus, LoaderCircle, LocateFixed, MapPin, RotateCcw, TriangleAlert, X } from 'lucide-react';
+import { Camera, EyeOff, ImagePlus, LoaderCircle, LocateFixed, MapPin, RotateCcw, TriangleAlert, Users, X } from 'lucide-react';
 import { AREA_IDS } from '../data/areas';
 import { loadOutline } from '../data/dataset';
 import type { AreaOutline, Dataset } from '../data/types';
@@ -57,6 +57,8 @@ export interface PhotoPanelProps {
   /** Outside the pilot area: fold the panel away and look at the point on the map. */
   onShowOnMap: () => void;
   onClose: () => void;
+  /** The server took a mark of this check for GET /signals: show it now, not at the next poll. */
+  onShared?: () => void;
   /** Override for tests and stories; defaults to `VITE_API_URL`. */
   apiUrl?: string | null;
 }
@@ -131,6 +133,7 @@ export default function PhotoPanel(props: PhotoPanelProps) {
     onUndo,
     onShowOnMap,
     onClose,
+    onShared,
   } = props;
   const apiUrl = props.apiUrl === undefined ? PHOTO_API_URL : props.apiUrl;
   const { t, lang } = useI18n();
@@ -139,6 +142,8 @@ export default function PhotoPanel(props: PhotoPanelProps) {
   const reducedMotion = useReducedMotion();
   const headingId = useId();
   const consentId = useId();
+  const shareId = useId();
+  const shareHintId = useId();
   const submitHintId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const pickInput = useRef<HTMLInputElement>(null);
@@ -150,6 +155,8 @@ export default function PhotoPanel(props: PhotoPanelProps) {
   const [file, setFile] = useState<File | null>(null);
   const [fileProblem, setFileProblem] = useState<PhotoFileProblem | null>(null);
   const [consent, setConsent] = useState(false);
+  /** Opt-in, off by default: a coarse mark of this check for other residents (no photo). */
+  const [share, setShare] = useState(false);
   const [check, setCheck] = useState<Check>({ status: 'idle' });
   const [geo, setGeo] = useState<GeoState>('idle');
   const preview = usePreviewUrl(file);
@@ -247,10 +254,13 @@ export default function PhotoPanel(props: PhotoPanelProps) {
     abortRef.current = controller;
     const at = point;
     setCheck({ status: 'loading' });
-    const outcome = await analyzePhoto({ apiUrl, photo: file, at, lang, signal: controller.signal });
+    const outcome = await analyzePhoto({ apiUrl, photo: file, at, lang, share: share && at !== null, signal: controller.signal });
     if (!alive.current || controller.signal.aborted) return;
     abortRef.current = null;
-    if (outcome.ok) setCheck({ status: 'done', analysis: outcome.analysis, at });
+    if (outcome.ok) {
+      setCheck({ status: 'done', analysis: outcome.analysis, at });
+      if (outcome.analysis.shared) onShared?.();
+    }
     else if (outcome.error === 'aborted') setCheck({ status: 'idle' });
     else {
       const retryAt = outcome.retryAfterS === undefined ? null : Date.now() + outcome.retryAfterS * MS_PER_S;
@@ -499,6 +509,21 @@ export default function PhotoPanel(props: PhotoPanelProps) {
                   />
                   <label htmlFor={consentId}>{t('photo.consent')}</label>
                 </div>
+                <div className="checkbox">
+                  <input
+                    id={shareId}
+                    type="checkbox"
+                    checked={share && point !== null}
+                    onChange={(e) => setShare(e.target.checked)}
+                    disabled={loading || point === null}
+                    aria-describedby={shareHintId}
+                    data-testid="photo-share"
+                  />
+                  <label htmlFor={shareId}>{t('photo.share')}</label>
+                </div>
+                <p id={shareHintId} className="photo-hint" data-testid="photo-share-hint">
+                  {t(point === null ? 'photo.share.needsPoint' : 'photo.share.hint')}
+                </p>
                 {loading ? (
                   <div className="photo-loading" role="status" data-testid="photo-loading">
                     <LoaderCircle size={20} strokeWidth={1.75} className="spin" aria-hidden="true" />
@@ -559,6 +584,13 @@ export default function PhotoPanel(props: PhotoPanelProps) {
               }
               renderOutcome={applyBlock}
             />
+          )}
+
+          {analysis?.shared && (
+            <p className="photo-hint photo-shared" role="status" data-testid="photo-shared">
+              <Users size={14} strokeWidth={1.75} aria-hidden="true" />
+              {t('photo.shared')}
+            </p>
           )}
 
           {folded && submitButton}

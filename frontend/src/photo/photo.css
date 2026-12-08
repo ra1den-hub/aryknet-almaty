@@ -98,9 +98,17 @@
     gap: var(--s-2);
     color: var(--text-2);
   }
-  .photo-privacy svg {
+  .photo-privacy svg,
+  .photo-shared svg {
     flex: none;
     margin-block-start: 2px;
+  }
+  /* the mark other residents now see: said once, under the verdict */
+  .photo-shared {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s-2);
+    color: var(--text-2);
   }
   .photo-hint {
     color: var(--text-3);

@@ -39,6 +39,8 @@ export interface PhotoAnalysis {
   /** Faces and licence plates the server blurred before the photo went to the AI; null if not reported. */
   privacy: PhotoPrivacy | null;
   model: string;
+  /** The server keeps a coarse mark of this check on GET /signals (the user ticked "show my mark"). */
+  shared: boolean;
 }
 
 export interface PhotoPrivacy {
@@ -100,5 +102,6 @@ export function parseAnalysis(raw: unknown): PhotoAnalysis | null {
     location: parseLocation(raw.location),
     privacy: parsePrivacy(raw.privacy),
     model: text(raw.model) ?? '',
+    shared: raw.shared === true,
   };
 }
